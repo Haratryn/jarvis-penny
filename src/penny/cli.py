@@ -90,10 +90,13 @@ def cmd_check(cfg: Config, args) -> None:
     source = _source(cfg)
     if cfg.source == "local" and args.dossier:
         print(f"Diagnostic de « {args.dossier} » vu par penny (reste sur votre écran) :")
-        for label, state in source.diagnose(args.dossier):
+        rows = source.diagnose(args.dossier)
+        for label, state in rows:
             print(f"  {label:<40} {state}")
         print("Attendu : « traversable seulement » pour les niveaux intermédiaires, "
               "« ok : traversable et lisible » pour le dossier choisi.")
+        if not rows or not rows[-1][1].startswith("ok"):
+            print(f"Pour corriger, depuis votre compte : penny-acces ajouter \"{args.dossier}\"")
         return
     print(source.check())
     print(f"Source : {cfg.source} — accès OneDrive : OK")

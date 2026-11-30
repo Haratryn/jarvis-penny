@@ -108,7 +108,8 @@ chmod 755 /usr/local/bin/penny
 # Lanceur depuis le compte du développeur (garde OneDrive réveillé) : copie, pas un lien,
 # pour qu'il reste root:wheel quelle que soit la copie de travail.
 install -o root -g wheel -m 755 "$REL/scripts/mac/penny-lancer" /usr/local/bin/penny-lancer
-info "commandes : /usr/local/bin/penny (sous penny), /usr/local/bin/penny-lancer (depuis votre compte)"
+install -o root -g wheel -m 755 "$REL/scripts/mac/penny-acces" /usr/local/bin/penny-acces
+info "commandes : /usr/local/bin/penny (sous penny) ; penny-lancer et penny-acces (depuis votre compte)"
 
 # Ménage : on garde les 3 dernières versions et les environnements qu'elles utilisent.
 current_rel="$(readlink "$BASE/current")"

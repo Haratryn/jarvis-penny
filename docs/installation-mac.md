@@ -293,22 +293,39 @@ Le déploiement (11.2) renseigne `PENNY_LOCAL_ROOT` avec votre dossier OneDrive 
 analyser → **Toujours conserver sur cet appareil**. Sinon, les fichiers « à la demande » ne sont
 pas réellement sur le disque et Penny les signalera en erreur.
 
-**2. Laisser `penny` traverser votre dossier personnel**, sans pouvoir en lister le contenu
-(droit `search` seul), depuis **votre** compte :
+**2-3. Donner l'accès à un dossier : `penny-acces`** (installé par le déploiement), depuis
+**votre** compte, sans sudo :
 ```
-$ chmod +a "penny allow search" ~ ~/Library ~/Library/CloudStorage
-$ chmod +a "penny allow search" ~/Library/CloudStorage/OneDrive-*
+$ penny-acces ajouter "<dossier>"
 ```
-Si le dossier choisi est plus profond, ajouter le même droit `search` à chaque dossier
-intermédiaire entre la racine OneDrive et lui.
+`<dossier>` : chemin complet, `~/…`, ou chemin relatif à la racine OneDrive (**ne jamais le
+transmettre à Claude**). Le script s'adapte à la profondeur du dossier :
+- droit `search` seul (traverser sans pouvoir lister) sur `~`, `~/Library`,
+  `~/Library/CloudStorage`, la racine OneDrive et **chaque dossier intermédiaire** ; les niveaux
+  déjà traversables ne sont pas retouchés ;
+- lecture du dossier choisi et de tout son contenu
+  (`list,search,read,readattr,readextattr,file_inherit,directory_inherit` : les fichiers ajoutés
+  plus tard seront lisibles aussi) ;
+- vérification immédiate par `penny-lancer onedrive check`, puis rappel de l'étape suivante
+  (`penny-lancer dossiers`).
 
-**3. Donner la lecture du dossier choisi**, et de lui seul (remplacer `<dossier>` par son chemin
-complet ; **ne jamais le transmettre à Claude**) :
+Relancer la même commande ne change rien (« déjà lisible »). Refusés : la racine OneDrive entière,
+`..`, un dossier hors OneDrive, un lancement sous `penny` ou avec sudo. Aucun fichier n'est lu,
+déplacé ni supprimé : seuls des droits sont posés.
+
+Autres usages :
 ```
-$ chmod -R +a "penny allow list,search,read,readattr,readextattr,file_inherit,directory_inherit" "<dossier>"
+$ penny-acces voir                              # dossiers lisibles par Penny
+$ penny-acces ajouter "<dossier>" --reparer     # réappliquer (éléments refusés, droits abîmés)
+$ penny-acces retirer "<dossier>"               # retirer la lecture
 ```
-`file_inherit,directory_inherit` : les fichiers ajoutés plus tard dans ce dossier seront lisibles
-aussi.
+Si des éléments sont refusés, ce sont en général des fichiers non téléchargés : clic droit →
+« Toujours conserver sur cet appareil », puis `--reparer`.
+
+Équivalent manuel (pour mémoire) : `chmod +a "penny allow search" <chaque niveau>` puis
+`chmod -R +a "penny allow list,search,read,readattr,readextattr,file_inherit,directory_inherit" "<dossier>"`.
+Format de `ls -led` et affichage de `read` en `list` sur les dossiers : **documentés** (man chmod,
+ls) ; détection par le script **testée sur simulation**, à confirmer sur le Mac.
 
 **4. Autoriser l'application de terminal à lire OneDrive (protection macOS, TCC).** macOS protège
 les dossiers des fournisseurs cloud et attribue l'accès à l'application qui lance la commande —
@@ -340,7 +357,7 @@ $ su - penny -c 'ls ~/Library/CloudStorage/OneDrive-*/'
 ```
 Attendu : `Permission denied` (penny peut traverser, pas lister).
 
-**Retirer un accès** : `chmod -R -a "penny allow list,search,read,readattr,readextattr,file_inherit,directory_inherit" "<dossier>"`.
+**Retirer un accès** : `penny-acces retirer "<dossier>"`.
 **Voir les droits** : `ls -led "<dossier>"`.
 
 > Les papiers sensibles (identité, santé…) : il suffit de ne pas donner l'accès à leur dossier.
@@ -531,7 +548,7 @@ Bilan à noter : score sur 10, temps moyen par document et par question, limites
 | Écran « Docker / Kubernetes / Linux » | Premier lancement d'OrbStack | Choisir Docker |
 | `vmgr … missing TCC permission for data storage directory` au démarrage | OrbStack lancé par launchd (testé le 08/11) | Pas de démarrage automatique de Docker sur le Mac : `su - penny -c 'orb start'` |
 | Étape 9 : `~/penny` introuvable sous `penny` | Ancienne version du tutoriel (copie du dépôt jamais créée) | Penny est déployée dans `/opt/penny` (étape 11.2), puis vérification par `/opt/penny/current/scripts/install.sh` |
-| `penny scan` : « ne peut pas lire ce dossier » | Nom différent, chemin pris depuis la mauvaise racine, ou niveau intermédiaire sans droit `search` | `penny onedrive check "<dossier>"` indique le niveau en cause |
+| `penny scan` : « ne peut pas lire ce dossier » | Nom différent, chemin pris depuis la mauvaise racine, ou droits manquants (niveau intermédiaire sans `search`, dossier sans lecture) | `penny-acces ajouter "<dossier>"` depuis votre compte ; `penny onedrive check "<dossier>"` indique le niveau en cause |
 | Refus « Penny doit tourner sous le compte penny » alors qu'on est sous `su - penny` | Le garde-fou lisait `USER`/`LOGNAME` (corrigé le 18/11 : compte réel du processus) | Redéployer |
 | `penny: error: unrecognized arguments` sur une commande documentée | Ancienne version encore déployée | Comparer `penny --version` et `git log --oneline -1`, puis `git pull` et redéployer |
 | `sqlite3.OperationalError: database is locked` sur `penny status` pendant un scan | Les consultations écrivaient dans la base (corrigé le 18/11) | Redéployer ; les consultations sont désormais en lecture seule |

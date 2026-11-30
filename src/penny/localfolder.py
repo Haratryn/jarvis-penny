@@ -76,7 +76,8 @@ class LocalFolderSource:
     def _root_dir(self, root: str) -> Path:
         path = self.base / self.relative(root)
         if not os.access(path, os.R_OK | os.X_OK) or not path.is_dir():
-            raise SourceError("Penny ne peut pas lire ce dossier. Diagnostic niveau par niveau : "
+            raise SourceError("Penny ne peut pas lire ce dossier. Pour l'autoriser, depuis votre compte : "
+                              f"penny-acces ajouter \"{root}\" ; diagnostic niveau par niveau : "
                               f"penny onedrive check \"{root}\"")
         return path
 

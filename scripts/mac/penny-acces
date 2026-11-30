@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# Donne (ou retire) à Penny l'accès en lecture à un dossier du OneDrive, depuis votre compte.
+#
+#   penny-acces ajouter "<dossier>"     droit search sur chaque niveau au-dessus (sans pouvoir
+#                                       les lister), lecture du dossier et de tout son contenu,
+#                                       puis vérification par « penny onedrive check »
+#   penny-acces ajouter "<dossier>" --reparer   réapplique la lecture (fichiers ajoutés avant
+#                                       l'autorisation, ou droits abîmés)
+#   penny-acces retirer "<dossier>"     retire la lecture (les droits search au-dessus restent :
+#                                       ils ne permettent ni de lister ni de lire)
+#   penny-acces voir                    dossiers actuellement lisibles par Penny
+#
+# <dossier> : chemin complet, « ~/… », ou chemin relatif à la racine OneDrive.
+# Ne modifie que des droits d'accès (ACL) : aucun fichier n'est lu, déplacé ni supprimé.
+# Installé par scripts/mac/deploy-penny.sh dans /usr/local/bin (root:wheel).
+set -euo pipefail
+
+SERVICE_USER="penny"
+LANCER="${PENNY_LANCER:-/usr/local/bin/penny-lancer}"
+READ_ACE="$SERVICE_USER allow list,search,read,readattr,readextattr,file_inherit,directory_inherit"
+SEARCH_ACE="$SERVICE_USER allow search"
+MAX_DEPTH=8
+
+die() { echo "ERREUR : $1" >&2; exit 1; }
+
+[[ "$(uname -s)" == "Darwin" ]] || die "réservé au Mac"
+[[ "$(id -un)" != "$SERVICE_USER" ]] || die "à lancer depuis votre compte (propriétaire du OneDrive), pas depuis penny"
+[[ "$(id -u)" -ne 0 ]] || die "à lancer sans sudo, depuis votre compte"
+
+CLOUD="$HOME/Library/CloudStorage"
+roots=()
+for r in "$CLOUD"/OneDrive-*; do
+  [[ -d "$r" ]] && roots+=("$r")
+done
+[[ ${#roots[@]} -gt 0 ]] || die "aucun OneDrive trouvé dans ~/Library/CloudStorage"
+
+# Droits actuels d'un chemin, vus par ls -led (une ligne « N: user:penny allow … » par droit).
+penny_aces() { ls -led "$1" 2>/dev/null | grep -E "^ *[0-9]+: user:$SERVICE_USER allow " || true; }
+# Sur un dossier, macOS affiche « read » sous le nom « list » : on accepte les deux.
+has_read()   { penny_aces "$1" | grep -Eq "allow .*(list|read)"; }
+has_any()    { [[ -n "$(penny_aces "$1")" ]]; }
+
+usage() {
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+  exit "${1:-1}"
+}
+
+# Chemin complet du dossier demandé, sous une racine OneDrive (variables ROOT et TARGET).
+resolve() {
+  local raw="$1" r
+  raw="${raw%/}"
+  [[ "$raw" == "~/"* ]] && raw="$HOME/${raw#"~/"}"
+  case "/$raw/" in */../*|*/./*) die "chemin refusé : « .. » ou « . » interdits" ;; esac
+  if [[ "$raw" == /* ]]; then
+    for r in "${roots[@]}"; do
+      if [[ "$raw" == "$r/"* ]]; then ROOT="$r"; TARGET="$raw"; break; fi
+    done
+    [[ -n "${TARGET:-}" ]] || {
+      [[ " ${roots[*]} " == *" $raw "* ]] && die "la racine OneDrive entière n'est pas autorisée : choisissez un sous-dossier"
+      die "ce dossier n'est pas dans un OneDrive (~/Library/CloudStorage/OneDrive-…)"
+    }
+  else
+    [[ -n "$raw" ]] || die "dossier manquant"
+    [[ ${#roots[@]} -eq 1 ]] || die "plusieurs OneDrive : donnez le chemin complet"
+    ROOT="${roots[0]}"; TARGET="$ROOT/$raw"
+  fi
+  [[ -d "$TARGET" ]] || die "dossier introuvable (nom différent ? accents, espaces, majuscules)"
+}
+
+# Niveaux entre votre dossier personnel et le dossier choisi (exclu).
+ancestors() {
+  local p="$HOME" rel part
+  echo "$p"
+  rel="${1#"$HOME"/}"
+  IFS='/' read -r -a parts <<< "$rel"
+  for part in "${parts[@]:0:${#parts[@]}-1}"; do
+    p="$p/$part"; echo "$p"
+  done
+}
+
+label() { local p="$1"; [[ "$p" == "$HOME" ]] && echo "~" || echo "~/${p#"$HOME"/}"; }
+
+ajouter() {
+  local reparer="$1" p errors added=0
+  echo "Accès de Penny à « $(label "$TARGET") »"
+  while IFS= read -r p; do
+    if has_any "$p"; then
+      printf '  %-60s %s\n' "$(label "$p")" "déjà traversable"
+    else
+      chmod +a "$SEARCH_ACE" "$p" || die "impossible de modifier les droits de $(label "$p")"
+      printf '  %-60s %s\n' "$(label "$p")" "traversable (search ajouté)"
+      added=$((added + 1))
+    fi
+  done < <(ancestors "$TARGET")
+
+  if has_read "$TARGET" && [[ "$reparer" != 1 ]]; then
+    printf '  %-60s %s\n' "$(label "$TARGET")" "déjà lisible"
+  else
+    if [[ "$reparer" == 1 ]] && has_read "$TARGET"; then
+      chmod -R -a "$READ_ACE" "$TARGET" 2>/dev/null || true   # évite les doublons de droits
+    fi
+    errors=$(chmod -R +a "$READ_ACE" "$TARGET" 2>&1 >/dev/null | wc -l | tr -d ' ')
+    if [[ "$errors" -gt 0 ]]; then
+      printf '  %-60s %s\n' "$(label "$TARGET")" "lisible, mais $errors élément(s) refusé(s)"
+      echo "  → Souvent des fichiers OneDrive non téléchargés : Finder, clic droit sur le dossier,"
+      echo "    « Toujours conserver sur cet appareil », puis : penny-acces ajouter \"<dossier>\" --reparer"
+    else
+      printf '  %-60s %s\n' "$(label "$TARGET")" "lisible (dossier et contenu)"
+    fi
+  fi
+
+  echo
+  if [[ -x "$LANCER" ]]; then
+    "$LANCER" onedrive check "$TARGET" || true
+  else
+    echo "Vérification : penny-lancer onedrive check \"<dossier>\""
+  fi
+  echo
+  echo "Étape suivante : choisir ce que Penny lit → penny-lancer dossiers \"$TARGET\""
+}
+
+retirer() {
+  if ! has_read "$TARGET"; then
+    echo "« $(label "$TARGET") » n'était pas lisible par Penny : rien à retirer."
+    return
+  fi
+  chmod -R -a "$READ_ACE" "$TARGET" 2>/dev/null || true
+  if has_read "$TARGET"; then
+    die "le droit de lecture est toujours présent : ls -led \"$TARGET\""
+  fi
+  echo "Lecture retirée : « $(label "$TARGET") » et son contenu."
+  echo "Les analyses déjà faites restent dans la mémoire de Penny ; le prochain scan signalera ce dossier comme illisible."
+}
+
+# Parcourt seulement les dossiers que Penny peut traverser : rapide, même sur un gros OneDrive.
+walk() {
+  local d="$1" depth="$2" c
+  if has_read "$d"; then echo "  $(label "$d")"; return; fi
+  [[ "$depth" -lt "$MAX_DEPTH" ]] || return 0
+  has_any "$d" || return 0
+  for c in "$d"/*/; do
+    [[ -d "$c" ]] && walk "${c%/}" $((depth + 1))
+  done
+}
+
+voir() {
+  local r found
+  echo "Dossiers lisibles par Penny :"
+  for r in "${roots[@]}"; do
+    found=$(walk "$r" 0)
+    [[ -n "$found" ]] && echo "$found"
+  done
+  true
+}
+
+[[ $# -ge 1 ]] || usage
+cmd="$1"; shift
+case "$cmd" in
+  ajouter)
+    [[ $# -ge 1 ]] || usage
+    reparer=0; target=""
+    for a in "$@"; do
+      case "$a" in
+        --reparer) reparer=1 ;;
+        -*) die "option inconnue : $a" ;;
+        *) [[ -z "$target" ]] || die "un seul dossier à la fois"; target="$a" ;;
+      esac
+    done
+    resolve "$target"; ajouter "$reparer" ;;
+  retirer)
+    [[ $# -eq 1 ]] || usage
+    resolve "$1"; retirer ;;
+  voir) voir ;;
+  -h|--help|aide) usage 0 ;;
+  *) die "commande inconnue : $cmd (ajouter, retirer, voir)" ;;
+esac
