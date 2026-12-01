@@ -6,6 +6,7 @@
 #                                       puis vérification par « penny onedrive check »
 #   penny-acces ajouter "<dossier>" --reparer   réapplique la lecture (fichiers ajoutés avant
 #                                       l'autorisation, ou droits abîmés)
+#   penny-acces ajouter "<dossier>" --discret   n'affiche que ce qui change (utilisé par penny-go)
 #   penny-acces retirer "<dossier>"     retire la lecture (les droits search au-dessus restent :
 #                                       ils ne permettent ni de lister ni de lire)
 #   penny-acces voir                    dossiers actuellement lisibles par Penny
@@ -20,6 +21,7 @@ LANCER="${PENNY_LANCER:-/usr/local/bin/penny-lancer}"
 READ_ACE="$SERVICE_USER allow list,search,read,readattr,readextattr,file_inherit,directory_inherit"
 SEARCH_ACE="$SERVICE_USER allow search"
 MAX_DEPTH=8
+DISCRET=0
 
 die() { echo "ERREUR : $1" >&2; exit 1; }
 
@@ -41,7 +43,7 @@ has_read()   { penny_aces "$1" | grep -Eq "allow .*(list|read)"; }
 has_any()    { [[ -n "$(penny_aces "$1")" ]]; }
 
 usage() {
-  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-1}"
 }
 
@@ -80,12 +82,14 @@ ancestors() {
 
 label() { local p="$1"; [[ "$p" == "$HOME" ]] && echo "~" || echo "~/${p#"$HOME"/}"; }
 
+say() { [[ "$DISCRET" == 1 ]] || printf '  %-60s %s\n' "$1" "$2"; }
+
 ajouter() {
   local reparer="$1" p errors added=0
-  echo "Accès de Penny à « $(label "$TARGET") »"
+  [[ "$DISCRET" == 1 ]] || echo "Accès de Penny à « $(label "$TARGET") »"
   while IFS= read -r p; do
     if has_any "$p"; then
-      printf '  %-60s %s\n' "$(label "$p")" "déjà traversable"
+      say "$(label "$p")" "déjà traversable"
     else
       chmod +a "$SEARCH_ACE" "$p" || die "impossible de modifier les droits de $(label "$p")"
       printf '  %-60s %s\n' "$(label "$p")" "traversable (search ajouté)"
@@ -94,7 +98,7 @@ ajouter() {
   done < <(ancestors "$TARGET")
 
   if has_read "$TARGET" && [[ "$reparer" != 1 ]]; then
-    printf '  %-60s %s\n' "$(label "$TARGET")" "déjà lisible"
+    say "$(label "$TARGET")" "déjà lisible"
   else
     if [[ "$reparer" == 1 ]] && has_read "$TARGET"; then
       chmod -R -a "$READ_ACE" "$TARGET" 2>/dev/null || true   # évite les doublons de droits
@@ -109,6 +113,7 @@ ajouter() {
     fi
   fi
 
+  [[ "$DISCRET" == 1 ]] && return 0
   echo
   if [[ -x "$LANCER" ]]; then
     "$LANCER" onedrive check "$TARGET" || true
@@ -162,6 +167,7 @@ case "$cmd" in
     for a in "$@"; do
       case "$a" in
         --reparer) reparer=1 ;;
+        --discret) DISCRET=1 ;;
         -*) die "option inconnue : $a" ;;
         *) [[ -z "$target" ]] || die "un seul dossier à la fois"; target="$a" ;;
       esac

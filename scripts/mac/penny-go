@@ -1,0 +1,268 @@
+#!/usr/bin/env bash
+# Assistant de Penny : fait, dans l'ordre, ce qu'il reste à faire, en demandant avant chaque action.
+#
+#   penny-go                 choisir un dossier dans un menu
+#   penny-go "<dossier>"     chemin complet, ~/…, ou relatif à la racine OneDrive
+#
+# Étapes (chacune sautée si elle est déjà faite) :
+#   1. Penny à jour : dépôt récupéré et version déployée = dernière version ;
+#   2. modèles : l'Ollama de votre compte arrêté (mémoire partagée), celui de penny en marche ;
+#   3. accès au dossier (penny-acces) ;
+#   4. dossiers pas encore décidés : revue (penny dossiers) ;
+#   5. analyse des documents restants, OCR compris (penny scan --ocr) ;
+#   6. état, puis questions à Penny.
+# À lancer depuis votre compte (pas penny, pas sudo). Votre mot de passe est demandé une fois (sudo).
+# Installé par scripts/mac/deploy-penny.sh dans /usr/local/bin (root:wheel).
+set -euo pipefail
+
+SERVICE_USER="penny"
+REPO="${PENNY_REPO:-$HOME/GIT/penny}"
+OPT="${PENNY_OPT:-/opt/penny}"
+LANCER="${PENNY_LANCER:-/usr/local/bin/penny-lancer}"
+ACCES="${PENNY_ACCES:-/usr/local/bin/penny-acces}"
+DEV_OLLAMA="http://127.0.0.1:11434"
+PENNY_OLLAMA="http://127.0.0.1:11435"
+SECONDS_PER_DOC=45      # mesuré le 19/11 (chargement compris) ; estimation grossière
+SECONDS_PER_OCR=20      # supposé : à mesurer
+BIG_BATCH=200
+
+B=$'\e[1m'; G=$'\e[32m'; Y=$'\e[33m'; R=$'\e[31m'; N=$'\e[0m'
+[[ -t 1 ]] || { B=""; G=""; Y=""; R=""; N=""; }
+
+die()   { echo "${R}ERREUR${N} : $1" >&2; exit 1; }
+step()  { echo; echo "${B}── $1${N}"; }
+ok()    { echo "  ${G}✓${N} $1"; }
+warn()  { echo "  ${Y}!${N} $1"; }
+info()  { echo "    $1"; }
+
+# Question oui/non ; $2 = réponse par défaut (o ou n), affichée en majuscule.
+confirm() {
+  local prompt="$1" def="${2:-o}" hint ans
+  [[ "$def" == o ]] && hint="[O/n]" || hint="[o/N]"
+  read -r -p "  → $prompt $hint " ans || ans=""
+  ans="$(printf '%s' "${ans:-$def}" | tr '[:upper:]' '[:lower:]')"
+  [[ "$ans" == o* || "$ans" == y* ]]
+}
+
+duration() {  # secondes → « 12 min », « 2 h 10 »
+  local s="$1"
+  if (( s < 90 )); then echo "1 min"
+  elif (( s < 3600 )); then echo "$(( (s + 59) / 60 )) min"
+  else printf '%d h %02d\n' $(( s / 3600 )) $(( (s % 3600) / 60 )); fi
+}
+
+[[ "$(uname -s)" == "Darwin" ]] || die "réservé au Mac"
+[[ "$(id -un)" != "$SERVICE_USER" ]] || die "à lancer depuis votre compte, pas depuis penny"
+[[ "$(id -u)" -ne 0 ]] || die "à lancer sans sudo, depuis votre compte"
+
+echo "${B}Penny — assistant${N} (Ctrl-C à tout moment : rien n'est perdu, la reprise est automatique)"
+
+# ── 1. Version ───────────────────────────────────────────────────────────────
+step "1. Version de Penny"
+deployed=""
+if [[ -L "$OPT/current" ]]; then
+  deployed="$(basename "$(readlink "$OPT/current")")"
+fi
+if [[ -d "$REPO/.git" ]]; then
+  if git -C "$REPO" fetch -q origin 2>/dev/null; then
+    behind="$(git -C "$REPO" rev-list --count HEAD..origin/main 2>/dev/null || echo 0)"
+  else
+    behind=0; warn "dépôt non joignable (réseau ?) : vérification locale seulement"
+  fi
+  head="$(git -C "$REPO" rev-parse --short=12 HEAD)"
+  if [[ "$behind" -gt 0 ]]; then
+    warn "une nouvelle version est disponible ($behind modification(s))"
+    if confirm "Récupérer et installer la nouvelle version ?" o; then
+      git -C "$REPO" pull -q --ff-only || die "git pull impossible (modifications locales dans $REPO ?)"
+      head="$(git -C "$REPO" rev-parse --short=12 HEAD)"
+    fi
+  fi
+  if [[ "$deployed" != "$head" ]]; then
+    warn "version installée : ${deployed:-aucune} ; version du dépôt : $head"
+    if confirm "Installer la version du dépôt (mot de passe administrateur) ?" o; then
+      (cd "$REPO" && sudo ./scripts/mac/deploy-penny.sh) || die "déploiement en échec (voir ci-dessus)"
+      deployed="$head"
+      if [[ -x "$OPT/current/scripts/mac/penny-go" ]] && ! cmp -s "$0" "$OPT/current/scripts/mac/penny-go"; then
+        ok "Penny mise à jour ; l'assistant a changé : relancement"
+        exec /usr/local/bin/penny-go "$@"
+      fi
+    fi
+  fi
+  [[ "$deployed" == "$head" ]] && ok "Penny à jour (commit $deployed)"
+else
+  [[ -n "$deployed" ]] || die "Penny n'est pas installée et le dépôt est introuvable ($REPO) : voir le tutoriel, étape 11.2"
+  info "dépôt introuvable ($REPO) : version installée $deployed, mise à jour non vérifiée"
+fi
+
+sudo -v || die "sudo refusé"
+
+# ── 2. Modèles ───────────────────────────────────────────────────────────────
+step "2. Modèles locaux"
+if curl -s -m 2 "$DEV_OLLAMA/api/version" > /dev/null 2>&1; then
+  warn "l'Ollama de votre compte tourne : il partage les 16 Go de mémoire avec celui de Penny"
+  if confirm "Le quitter pendant l'analyse ?" o; then
+    osascript -e 'quit app "Ollama"' > /dev/null 2>&1 || true
+    for _ in 1 2 3 4 5; do
+      curl -s -m 1 "$DEV_OLLAMA/api/version" > /dev/null 2>&1 || break
+      sleep 1
+    done
+    if curl -s -m 1 "$DEV_OLLAMA/api/version" > /dev/null 2>&1; then
+      warn "toujours en marche (lancé hors de l'appli ?) : quittez-le à la main si l'analyse rame"
+    else
+      ok "Ollama de votre compte arrêté (relancez l'appli Ollama après)"
+    fi
+  fi
+else
+  ok "Ollama de votre compte arrêté"
+fi
+if ! curl -s -m 3 "$PENNY_OLLAMA/api/version" > /dev/null 2>&1; then
+  warn "l'Ollama de Penny ne répond pas"
+  if confirm "Le redémarrer ?" o; then
+    sudo launchctl kickstart -k system/local.penny.ollama || true
+    for _ in $(seq 1 15); do
+      curl -s -m 1 "$PENNY_OLLAMA/api/version" > /dev/null 2>&1 && break
+      sleep 1
+    done
+  fi
+  curl -s -m 3 "$PENNY_OLLAMA/api/version" > /dev/null 2>&1 \
+    || die "l'Ollama de Penny ne répond toujours pas : ./scripts/mac/install-services.sh --status (tutoriel, étape 10)"
+fi
+ok "Ollama de Penny en marche"
+
+# ── 3. Dossier et accès ──────────────────────────────────────────────────────
+roots=()
+for r in "$HOME/Library/CloudStorage"/OneDrive-*; do [[ -d "$r" ]] && roots+=("$r"); done
+[[ ${#roots[@]} -gt 0 ]] || die "aucun OneDrive trouvé dans ~/Library/CloudStorage"
+
+browse() {  # navigation dans le OneDrive (sur votre écran) ; renvoie le dossier choisi
+  local cur="${roots[0]}" i choice d
+  local subs
+  while true; do
+    subs=()
+    for d in "$cur"/*/; do [[ -d "$d" ]] && subs+=("${d%/}"); done
+    echo >&2
+    echo "  ${B}${cur#"$HOME"/}${N}" >&2
+    for ((i = 0; i < ${#subs[@]}; i++)); do  # pas de "${!t[@]}" : vide, il échoue sous bash 3.2
+      printf '    %2d) %s\n' $((i + 1)) "$(basename "${subs[$i]}")" >&2
+    done
+    local here=""; [[ "$cur" != "${roots[0]}" ]] && here=", [Entrée] choisir ce dossier, [r] remonter"
+    read -r -p "  → numéro pour entrer dans un dossier$here, [q] quitter : " choice || choice=q
+    case "$choice" in
+      q) return 0 ;;
+      r) [[ "$cur" != "${roots[0]}" ]] && cur="$(dirname "$cur")" ;;
+      "") [[ "$cur" != "${roots[0]}" ]] && { echo "$cur"; return; } ;;
+      *[!0-9]*) ;;
+      *) (( choice >= 1 && choice <= ${#subs[@]} )) && cur="${subs[$((choice - 1))]}" ;;
+    esac
+  done
+}
+
+step "3. Dossier"
+if [[ $# -ge 1 ]]; then
+  dossier="$1"
+  [[ "$dossier" == "~/"* ]] && dossier="$HOME/${dossier#"~/"}"
+  [[ "$dossier" == /* ]] || dossier="${roots[0]}/${dossier#/}"
+  dossier="${dossier%/}"
+  [[ -d "$dossier" ]] || die "dossier introuvable (nom différent ? accents, espaces, majuscules)"
+else
+  known=()
+  while IFS= read -r line; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    [[ "$line" == "~/"* ]] && known+=("$HOME/${line#"~/"}")
+  done < <("$ACCES" voir 2>/dev/null || true)
+  echo "  Dossiers déjà ouverts à Penny :"
+  [[ ${#known[@]} -gt 0 ]] || echo "     (aucun)"
+  for ((i = 0; i < ${#known[@]}; i++)); do printf '    %2d) %s\n' $((i + 1)) "${known[$i]#"${roots[0]}"/}"; done
+  printf '    %2d) un autre dossier du OneDrive…\n' $(( ${#known[@]} + 1 ))
+  default=1
+  read -r -p "  → choix [$default] : " choice || choice=""
+  choice="${choice:-$default}"
+  [[ "$choice" =~ ^[0-9]+$ ]] || die "choix invalide"
+  if (( choice >= 1 && choice <= ${#known[@]} )); then
+    dossier="${known[$((choice - 1))]}"
+  elif (( choice == ${#known[@]} + 1 )); then
+    dossier="$(browse)"
+    [[ -n "$dossier" ]] || exit 0
+  else
+    die "choix invalide"
+  fi
+fi
+ok "dossier : ${dossier#"$HOME"/}"
+
+step "4. Accès de Penny"
+"$ACCES" ajouter "$dossier" --discret || die "accès impossible à donner (voir ci-dessus)"
+ok "Penny peut lire ce dossier"
+
+# État du dossier (inventaire : noms, tailles, dates ; rien n'est lu). Variables E_<clé> :
+# pas de tableau associatif, le bash de macOS (3.2) ne les connaît pas.
+STATE_KEYS="acces fichiers nouveaux a_decider analyser inventaire ignorer a_traiter a_traiter_ocr illisibles"
+read_state() {
+  local out code=0 k v
+  for k in $STATE_KEYS; do printf -v "E_$k" '%s' ""; done
+  out="$("$LANCER" etat "$dossier" 2>/dev/null)" || code=$?
+  while IFS='=' read -r k v; do
+    [[ " $STATE_KEYS " == *" $k "* && "$v" =~ ^[a-z_0-9]+$ ]] && printf -v "E_$k" '%s' "$v"
+  done <<< "$out"
+  case "$E_acces" in
+    ok) return 0 ;;
+    refuse)
+      warn "Penny ne peut pas lire ce dossier malgré les droits. Diagnostic :"
+      "$LANCER" onedrive check "$dossier" || true
+      info "Si un niveau est « BLOQUÉ … TCC » : Réglages Système → Confidentialité et sécurité →"
+      info "Fichiers et dossiers → votre terminal → OneDrive (tutoriel 11.3, point 4)."
+      exit 1 ;;
+    inventaire_abandonne)
+      warn "Beaucoup de fichiers connus ont disparu du dossier : inventaire abandonné sans rien changer."
+      info "Vérifiez dans le Finder. S'ils ont vraiment été supprimés ou déplacés :"
+      info "penny-lancer scan \"$dossier\" --confirmer-disparitions"
+      exit 1 ;;
+    *) die "état du dossier illisible (code $code) : penny-lancer etat \"$dossier\"" ;;
+  esac
+}
+
+step "5. Inventaire et décisions"
+read_state
+ok "$E_fichiers fichiers ; $E_analyser à analyser, $E_inventaire en inventaire seul, $E_ignorer ignorés"
+if [[ "$E_a_decider" -gt 0 ]]; then
+  warn "$E_a_decider fichiers sont dans des dossiers pas encore décidés (rien n'y est lu)"
+  info "Pour chaque sous-dossier : [Entrée] analyser, [i] inventaire seul, [x] ignorer, [p] plus tard."
+  if confirm "Les passer en revue maintenant ?" o; then
+    "$LANCER" dossiers "$dossier" || true
+    read_state
+  fi
+fi
+
+# ── 6. Analyse ───────────────────────────────────────────────────────────────
+step "6. Analyse"
+todo="$E_a_traiter"; ocr="$E_a_traiter_ocr"
+if (( todo + ocr == 0 )); then
+  ok "rien à analyser : tout est à jour"
+else
+  est=$(( todo * SECONDS_PER_DOC + ocr * SECONDS_PER_OCR ))
+  echo "  $todo document(s) à analyser$( (( ocr > 0 )) && echo ", plus $ocr scan(s) ou photo(s) à lire par OCR")"
+  echo "  durée estimée : environ $(duration "$est") (Mac branché conseillé ; il ne se mettra pas en veille)"
+  limit=()
+  if (( todo + ocr > BIG_BATCH )); then
+    read -r -p "  → [T]out maintenant, ou un premier [l]ot de 50 pour vérifier ? " ans || ans=""
+    case "$ans" in l*|L*) limit=(--limit 50) ;; esac
+  fi
+  if confirm "Lancer l'analyse ?" o; then
+    details=()
+    confirm "Afficher le nom de chaque fichier pendant l'analyse (écran seulement) ?" n && details=(--details)
+    "$LANCER" scan "$dossier" --ocr "${limit[@]+"${limit[@]}"}" "${details[@]+"${details[@]}"}" || \
+      warn "analyse interrompue : relancer penny-go reprendra où elle s'est arrêtée"
+  fi
+fi
+
+# ── 7. État et questions ─────────────────────────────────────────────────────
+step "7. État"
+"$LANCER" status "$dossier" || true
+
+echo
+echo "  Posez vos questions à Penny (elle cite ses sources). Entrée sur une ligne vide pour quitter."
+while true; do
+  read -r -p "  ${B}?${N} " q || break
+  [[ -n "$q" ]] || break
+  "$LANCER" ask "$q" --root "$dossier" || true
+done
+echo "  À bientôt. Pour Claude, seul « penny-lancer diag » est transmissible."

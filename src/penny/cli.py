@@ -54,6 +54,73 @@ def _source(cfg: Config, conn=None):
     sys.exit(f"PENNY_SOURCE inconnu : {cfg.source} (attendu : local ou rclone)")
 
 
+def canonical_root(cfg: Config, root: str) -> str:
+    """Forme unique d'un dossier (chemin complet sous la racine OneDrive) : « A TRIER »,
+    « /Users/…/A TRIER » et « A TRIER/ » désignent le même dossier, donc la même mémoire."""
+    from pathlib import PurePosixPath
+    rel = LocalFolderSource(cfg.local_root, None).relative(root)
+    return str(PurePosixPath(str(cfg.local_root)) / rel) if str(rel) != "." else str(cfg.local_root)
+
+
+def unify_roots(cfg: Config) -> None:
+    """Rattache à la forme unique les dossiers enregistrés sous une autre forme (versions
+    antérieures). Ne fusionne jamais deux mémoires existantes : dans ce cas, rien n'est changé."""
+    if not cfg.db_path.exists():
+        return
+    conn = db.connect(cfg.db_path)
+    try:
+        roots = {r[0] for r in conn.execute("SELECT DISTINCT root FROM items UNION "
+                                            "SELECT DISTINCT root FROM folder_decisions")}
+        for root in roots:
+            try:
+                canon = canonical_root(cfg, root)
+            except OneDriveError:
+                continue
+            if canon == root:
+                continue
+            if canon in roots:
+                print(f"Attention : « {root} » et « {canon} » ont chacun leur mémoire ; non fusionnés.",
+                      file=sys.stderr)
+                continue
+            conn.execute("UPDATE items SET root = ? WHERE root = ?", (canon, root))
+            conn.execute("UPDATE folder_decisions SET root = ? WHERE root = ?", (canon, root))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def cmd_etat(cfg: Config, args) -> None:
+    """État d'un dossier en lignes clé=valeur, pour penny-go (aucun nom de fichier : transmissible).
+    Fait un inventaire (noms, tailles, dates ; rien n'est lu)."""
+    from .decisions import scope_counts
+    from .pipeline import ScanReport
+    conn = db.connect(cfg.db_path)
+    scanner = Scanner(conn, _source(cfg, conn), LocalExtractor(), None, cfg.cache_dir, cfg.markdown_dir,
+                      cfg.max_file_mb)
+    rep = ScanReport()
+    try:
+        scanner.inventory(args.root, rep, accept_gone=False)
+    except InventoryAborted:
+        print("acces=inventaire_abandonne")
+        sys.exit(4)
+    except OneDriveError:
+        print("acces=refuse")
+        sys.exit(3)
+    counts = scope_counts(conn, args.root)
+    scanner.ocr = False
+    plain = len(scanner.pending(args.root))
+    scanner.ocr = True
+    with_ocr = len(scanner.pending(args.root))
+    print("acces=ok")
+    print(f"fichiers={rep.listed}")
+    print(f"nouveaux={rep.new}")
+    for scope in ("a_decider", "analyser", "inventaire", "ignorer"):
+        print(f"{scope}={counts.get(scope, 0)}")
+    print(f"a_traiter={plain}")
+    print(f"a_traiter_ocr={with_ocr - plain}")
+    print(f"illisibles={rep.unreadable}")
+
+
 def _llm(cfg: Config) -> Ollama:
     return Ollama(cfg.ollama_url, cfg.llm_model, cfg.embed_model)
 
@@ -432,6 +499,9 @@ def main(argv: list[str] | None = None) -> None:
     oc_sub = oc.add_subparsers(dest="action", required=True)
     oc_sub.add_parser("check", help="tester l'OCR sur une image au texte inventé").set_defaults(func=cmd_ocr_check)
     sub.add_parser("diag", help="rapport ANONYMISÉ (le seul à transmettre à Claude)").set_defaults(func=cmd_diag)
+    p = sub.add_parser("etat", help="état d'un dossier en lignes clé=valeur (utilisé par penny-go)")
+    p.add_argument("root")
+    p.set_defaults(func=cmd_etat)
 
     args = parser.parse_args(argv)
     _guard_account()
@@ -439,6 +509,11 @@ def main(argv: list[str] | None = None) -> None:
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(cfg.data_dir, 0o700)
     try:
+        if cfg.source == "local" and str(cfg.local_root) not in ("", "."):
+            unify_roots(cfg)
+            for attr in ("root", "dossier"):
+                if getattr(args, attr, None):
+                    setattr(args, attr, canonical_root(cfg, getattr(args, attr)))
         args.func(cfg, args)
     except (OneDriveError, LLMError, InventoryAborted) as exc:
         sys.exit(f"Erreur : {exc}")

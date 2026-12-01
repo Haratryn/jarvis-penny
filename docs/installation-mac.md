@@ -281,6 +281,35 @@ $ su - penny -c 'penny --version'
 Attendu : propriétaire `root wheel` ; `Prérequis OK.` ; `Aucun dossier analysé.` ;
 le commit affiché par `--version` est celui de `git -C ~/GIT/penny log --oneline -1`.
 
+### 11.2 bis Le plus simple : l'assistant `penny-go`
+
+Une fois Penny déployée (11.2), **une seule commande**, depuis votre compte :
+```
+$ penny-go                    # choisir le dossier dans un menu
+$ penny-go "<dossier>"        # ou le donner directement (chemin complet, ~/…, ou relatif au OneDrive)
+```
+Il vérifie et fait, dans l'ordre, **ce qui manque seulement**, en demandant avant chaque action
+(Entrée = réponse proposée en majuscule) :
+
+| Étape | Ce que fait `penny-go` | Détail |
+|---|---|---|
+| 1. Version | récupère la nouvelle version (`git pull`) et la déploie si besoin | 11.2 |
+| 2. Modèles | propose de quitter l'Ollama de votre compte ; relance celui de Penny s'il ne répond pas | 10, 11.3 bis |
+| 3. Dossier | menu des dossiers déjà ouverts à Penny, ou navigation dans le OneDrive | — |
+| 4. Accès | `penny-acces ajouter … --discret` (ne dit rien si c'est déjà bon) | 11.3 |
+| 5. Décisions | si des dossiers ne sont pas décidés : revue `penny dossiers` | 11.3 ter |
+| 6. Analyse | nombre de documents, durée estimée ; tout, ou un premier lot de 50 ; OCR compris ; noms des fichiers à l'écran si vous le voulez | 11.4, 11.4 bis |
+| 7. Questions | état du dossier, puis questions à Penny jusqu'à une ligne vide | 11.5 |
+
+`Ctrl-C` à tout moment : relancer `penny-go` reprend là où on en était. Les sections suivantes
+décrivent chaque étape à la main (dépannage, options). Testé sur simulation (bash 5) ; écrit pour
+le bash 3.2 de macOS, **à confirmer sur le Mac**.
+
+Les dossiers sont désormais enregistrés sous une **forme unique** (chemin complet) : « A TRIER »,
+« /Users/…/A TRIER » et « A TRIER/ » désignent la même mémoire. Une base existante est rattachée
+automatiquement, sans rien réanalyser ; deux mémoires déjà distinctes ne sont jamais fusionnées
+(message « non fusionnés »).
+
 ### 11.3 Donner à `penny` l'accès aux seuls dossiers choisis
 
 **Source retenue : le OneDrive synchronisé sur le Mac** (`~/Library/CloudStorage/OneDrive-…`).

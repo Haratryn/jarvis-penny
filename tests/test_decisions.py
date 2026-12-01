@@ -127,10 +127,67 @@ def test_revue_interactive(lf, monkeypatch, capsys):
     cli.main(["dossiers", ROOT])
     out = capsys.readouterr().out
     assert "Assurances" in out and "Journal des décisions" in out
-    dec = Decisions(lf.conn, ROOT)
+    dec = Decisions(lf.conn, str(lf.top))  # forme unique : chemin complet sous la racine OneDrive
     assert dec.for_folder("Assurances") == ANALYSE and dec.for_folder("Divers") == IGNORE
     assert dec.for_file("Maison/facture-vitreauto.md") == INVENTAIRE
     assert dec.for_folder("Voitures") == "a_decider"
     assert (lf.tmp / "data" / "decisions" / "dossiers.md").exists()
     cli.main(["dossiers", ROOT, "--liste"])
     assert "Ignorer" in capsys.readouterr().out
+
+
+def _cli_env(lf, monkeypatch):
+    for key, value in {"PENNY_ALLOW_ANY_USER": "1", "PENNY_DATA_DIR": str(lf.tmp / "data"),
+                       "PENNY_CONFIG": str(lf.tmp / "absent.env"), "PENNY_LOCAL_ROOT": str(lf.base),
+                       "PENNY_OLLAMA_URL": "http://127.0.0.1:1"}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("PENNY_SOURCE", raising=False)
+
+
+def test_formes_du_meme_dossier_une_seule_memoire(lf, monkeypatch, capsys):
+    """Ancienne base : dossier enregistré sous sa forme relative. Il est rattaché à la forme unique,
+    sans rien réanalyser ; « A », « /…/A » et « A/ » désignent ensuite la même mémoire."""
+    _cli_env(lf, monkeypatch)
+    lf.dec.set("", ANALYSE)
+    lf.scanner.scan(ROOT)
+    cards = lf.llm.cards
+    lf.conn.commit()
+    for form in (ROOT, str(lf.top), ROOT + "/"):
+        cli.main(["etat", form])
+        out = dict(l.split("=") for l in capsys.readouterr().out.split())
+        assert out["acces"] == "ok" and out["nouveaux"] == "0" and out["a_traiter"] == "0"
+    assert {r[0] for r in lf.conn.execute("SELECT DISTINCT root FROM items")} == {str(lf.top)}
+    assert {r[0] for r in lf.conn.execute("SELECT DISTINCT root FROM folder_decisions")} == {str(lf.top)}
+    assert lf.llm.cards == cards
+
+
+def test_deux_memoires_jamais_fusionnees(lf, monkeypatch, capsys):
+    _cli_env(lf, monkeypatch)
+    Decisions(lf.conn, ROOT).set("", ANALYSE)
+    Decisions(lf.conn, str(lf.top)).set("", IGNORE)
+    lf.conn.commit()
+    cli.main(["status"])
+    assert "non fusionnés" in capsys.readouterr().err
+    roots = {r[0] for r in lf.conn.execute("SELECT root FROM folder_decisions")}
+    assert roots == {ROOT, str(lf.top)}
+
+
+def test_etat_compte_sans_rien_lire(lf, monkeypatch, capsys):
+    _cli_env(lf, monkeypatch)
+    cli.main(["etat", ROOT])
+    out = dict(l.split("=") for l in capsys.readouterr().out.split())
+    assert out["acces"] == "ok" and int(out["fichiers"]) == int(out["a_decider"]) > 0
+    assert out["a_traiter"] == "0" and lf.reads == []
+    assert all("/" not in v and "." not in v for v in out.values()), "aucun nom de fichier"
+    cli.main(["dossiers", ROOT, "--decider", "", "analyser"])
+    capsys.readouterr()
+    cli.main(["etat", ROOT])
+    out = dict(l.split("=") for l in capsys.readouterr().out.split())
+    assert out["a_decider"] == "0" and int(out["a_traiter"]) == int(out["fichiers"])
+
+
+def test_etat_acces_refuse(lf, monkeypatch, capsys):
+    _cli_env(lf, monkeypatch)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["etat", "Inexistant"])
+    assert exc.value.code == 3 and "acces=refuse" in capsys.readouterr().out
