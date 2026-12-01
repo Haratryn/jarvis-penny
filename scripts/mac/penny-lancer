@@ -51,12 +51,19 @@ sudo -v || die "sudo refusé"
 
 # Réveil périodique en arrière-plan ; la commande Penny reste au premier plan (questions de
 # « penny dossiers », Ctrl-C).
+# Sorties fermées : sinon le « sleep » de la boucle garde la sortie ouverte, et un appelant qui la
+# lit (penny-go : $(penny-lancer etat …)) attend jusqu'à 10 min après la fin (constaté le 01/12).
 keeper=""
 if [[ ${#wake_dirs[@]} -gt 0 ]]; then
-  ( while sleep "$INTERVAL_S"; do wake; done ) &
+  ( while sleep "$INTERVAL_S"; do wake; done ) < /dev/null > /dev/null 2>&1 &
   keeper=$!
 fi
-trap '[[ -n "$keeper" ]] && kill "$keeper" 2>/dev/null; true' EXIT
+stop_keeper() {
+  [[ -n "$keeper" ]] || return 0
+  pkill -P "$keeper" 2>/dev/null || true   # le sleep en cours
+  kill "$keeper" 2>/dev/null || true
+}
+trap stop_keeper EXIT
 
 status=0
 caffeinate -i sudo -u "$SERVICE_USER" -H "$PENNY_BIN" "$@" || status=$?

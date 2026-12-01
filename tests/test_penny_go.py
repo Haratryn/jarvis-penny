@@ -23,8 +23,12 @@ case "$*" in
 esac''',
     # curl -s -m N <url> : répond si le port est dans $UP
     "curl": r'''url="${@: -1}"; port="${url#http://127.0.0.1:}"; port="${port%%/*}"
+[[ -f "$UP_FILE" ]] && UP="$(cat "$UP_FILE")"
 [[ " $UP " == *" $port "* ]] && { echo '{"version":"0.40.5"}'; exit 0; } || exit 7''',
-    "osascript": 'echo "osascript $*" >> "$LOG"; UP="${UP/11434/}"; echo "$UP" > "$UP_FILE"',
+    # l'appli quitte si STUBBORN n'est pas défini ; sinon seul pkill l'arrête
+    "osascript": 'echo "osascript $*" >> "$LOG"; [[ -n "${STUBBORN:-}" ]] || echo "${UP/11434/}" > "$UP_FILE"',
+    "pkill": 'echo "pkill $*" >> "$LOG"; echo "${UP/11434/}" > "$UP_FILE"',
+    "sleep": 'exit 0',
     "sudo": 'echo "sudo $*" >> "$LOG"; [[ "$1" == "-v" ]] && exit 0; exit 0',
     "penny-acces": r'''echo "acces $*" >> "$LOG"
 if [[ "$1" == voir ]]; then cat "$VOIR" 2>/dev/null; fi''',
@@ -132,6 +136,15 @@ def test_ollama_du_developpeur_quitte(mac):
     assert any(l.startswith("osascript") for l in log)
 
 
+def test_ollama_tenace_arret_force_de_vos_seuls_processus(mac):
+    (mac.etats / "etat.last").write_text(etat())
+    r, log = run(mac, "A TRIER", answers="\n\n\n", UP="11434 11435", STUBBORN=1)
+    assert r.returncode == 0, r.stderr
+    kills = [l for l in log if l.startswith("pkill")]
+    assert kills and all("-u 501" in l for l in kills), "jamais les processus de penny"
+    assert "Ollama de votre compte arrêté" in r.stdout
+
+
 def test_nouvelle_version_deployee(mac):
     (mac.etats / "etat.last").write_text(etat())
     r, log = run(mac, "A TRIER", answers="\n\n\n", BEHIND=2, HEAD_COMMIT="fedcba987654")
@@ -188,3 +201,27 @@ def test_refus_sous_penny_ou_root(mac, user, uid):
 def test_dossier_introuvable(mac):
     r, log = run(mac, "Inexistant")
     assert r.returncode != 0 and "introuvable" in r.stderr
+
+
+LANCER = SCRIPT.parent / "penny-lancer"
+
+
+def test_lancer_rend_la_main_quand_sa_sortie_est_lue(tmp_path):
+    """Régression du 01/12 : $(penny-lancer etat …) restait bloqué jusqu'à 10 min, la boucle de
+    réveil en arrière-plan gardant la sortie ouverte."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    stubs = {"uname": "echo Darwin", "id": STUBS["id"], "caffeinate": 'shift; exec "$@"',
+             "sudo": '[[ "$1" == -v ]] && exit 0; echo acces=ok'}
+    for name, body in stubs.items():
+        f = bin_dir / name
+        f.write_text("#!/usr/bin/env bash\n" + body)
+        f.chmod(0o755)
+    folder = tmp_path / "OneDrive" / "Dossier"
+    folder.mkdir(parents=True)
+    env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", D=str(folder), L=str(LANCER))
+    r = subprocess.run(["bash", "-c", 'out="$(bash "$L" etat "$D")"; echo "$out"'], env=env,
+                       capture_output=True, text=True, timeout=20)
+    assert "acces=ok" in r.stdout
+    leftover = subprocess.run(["pgrep", "-f", "sleep 600"], capture_output=True, text=True).stdout
+    assert leftover.strip() == "", "aucune boucle de réveil ne doit survivre"

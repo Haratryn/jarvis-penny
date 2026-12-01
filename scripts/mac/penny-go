@@ -102,12 +102,16 @@ if curl -s -m 2 "$DEV_OLLAMA/api/version" > /dev/null 2>&1; then
   warn "l'Ollama de votre compte tourne : il partage les 16 Go de mémoire avec celui de Penny"
   if confirm "Le quitter pendant l'analyse ?" o; then
     osascript -e 'quit app "Ollama"' > /dev/null 2>&1 || true
-    for _ in 1 2 3 4 5; do
-      curl -s -m 1 "$DEV_OLLAMA/api/version" > /dev/null 2>&1 || break
-      sleep 1
-    done
-    if curl -s -m 1 "$DEV_OLLAMA/api/version" > /dev/null 2>&1; then
-      warn "toujours en marche (lancé hors de l'appli ?) : quittez-le à la main si l'analyse rame"
+    dev_up() { curl -s -m 1 "$DEV_OLLAMA/api/version" > /dev/null 2>&1; }
+    for _ in $(seq 1 10); do dev_up || break; sleep 1; done
+    if dev_up && confirm "Il tourne toujours (lancé hors de l'appli ?). Forcer son arrêt ?" o; then
+      # Seulement les processus de votre compte : celui de Penny (compte penny) n'est pas touché.
+      pkill -u "$(id -u)" -x ollama 2>/dev/null || true
+      pkill -u "$(id -u)" -x Ollama 2>/dev/null || true
+      for _ in $(seq 1 10); do dev_up || break; sleep 1; done
+    fi
+    if dev_up; then
+      warn "toujours en marche : relancé automatiquement (brew services ?). « brew services stop ollama » l'arrête"
     else
       ok "Ollama de votre compte arrêté (relancez l'appli Ollama après)"
     fi
