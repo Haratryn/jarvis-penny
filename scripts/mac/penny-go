@@ -22,8 +22,9 @@ LANCER="${PENNY_LANCER:-/usr/local/bin/penny-lancer}"
 ACCES="${PENNY_ACCES:-/usr/local/bin/penny-acces}"
 DEV_OLLAMA="http://127.0.0.1:11434"
 PENNY_OLLAMA="http://127.0.0.1:11435"
-SECONDS_PER_DOC=45      # mesuré le 19/11 (chargement compris) ; estimation grossière
-SECONDS_PER_OCR=20      # supposé : à mesurer
+SECONDS_PER_DOC=70      # mesuré le 02/12 (~71 s/doc) ; estimation grossière
+SECONDS_PER_OCR=30      # supposé : à mesurer
+SECONDS_PER_IMAGE=25    # supposé : à mesurer
 BIG_BATCH=200
 
 B=$'\e[1m'; G=$'\e[32m'; Y=$'\e[33m'; R=$'\e[31m'; N=$'\e[0m'
@@ -199,7 +200,7 @@ ok "Penny peut lire ce dossier"
 
 # État du dossier (inventaire : noms, tailles, dates ; rien n'est lu). Variables E_<clé> :
 # pas de tableau associatif, le bash de macOS (3.2) ne les connaît pas.
-STATE_KEYS="acces fichiers nouveaux a_decider analyser inventaire ignorer a_traiter a_traiter_ocr illisibles"
+STATE_KEYS="acces fichiers nouveaux a_decider analyser inventaire ignorer a_traiter a_traiter_ocr a_traiter_images illisibles"
 read_state() {
   local out code=0 k v
   for k in $STATE_KEYS; do printf -v "E_$k" '%s' ""; done
@@ -238,23 +239,32 @@ fi
 
 # ── 6. Analyse ───────────────────────────────────────────────────────────────
 step "6. Analyse"
-todo="$E_a_traiter"; ocr="$E_a_traiter_ocr"
-if (( todo + ocr == 0 )); then
-  ok "rien à analyser : tout est à jour"
+todo="$E_a_traiter"; ocr="$E_a_traiter_ocr"; images="${E_a_traiter_images:-0}"
+images_flag=()
+if (( images > 0 )); then
+  echo "  $images image(s) (photos, captures…) pourraient être lues par OCR : environ $(duration $(( images * SECONDS_PER_IMAGE )))."
+  info "Utile pour les papiers photographiés, inutile pour les photos ; elles peuvent attendre un autre passage."
+  if ! confirm "Lire aussi les images maintenant ?" n; then
+    images_flag=(--sans-images); images=0
+  fi
+fi
+if (( todo + ocr + images == 0 )); then
+  ok "rien à analyser maintenant"
 else
-  est=$(( todo * SECONDS_PER_DOC + ocr * SECONDS_PER_OCR ))
-  echo "  $todo document(s) à analyser$( (( ocr > 0 )) && echo ", plus $ocr scan(s) ou photo(s) à lire par OCR")"
+  est=$(( todo * SECONDS_PER_DOC + ocr * SECONDS_PER_OCR + images * SECONDS_PER_IMAGE ))
+  echo "  à traiter : $todo document(s)$( (( ocr > 0 )) && echo ", $ocr scan(s) PDF")$( (( images > 0 )) && echo ", $images image(s)")"
+  info "ordre : documents avec texte d'abord, puis scans, puis images"
   echo "  durée estimée : environ $(duration "$est") (Mac branché conseillé ; il ne se mettra pas en veille)"
   limit=()
-  if (( todo + ocr > BIG_BATCH )); then
+  if (( todo + ocr + images > BIG_BATCH )); then
     read -r -p "  → [T]out maintenant, ou un premier [l]ot de 50 pour vérifier ? " ans || ans=""
     case "$ans" in l*|L*) limit=(--limit 50) ;; esac
   fi
   if confirm "Lancer l'analyse ?" o; then
     details=()
     confirm "Afficher le nom de chaque fichier pendant l'analyse (écran seulement) ?" n && details=(--details)
-    "$LANCER" scan "$dossier" --ocr "${limit[@]+"${limit[@]}"}" "${details[@]+"${details[@]}"}" || \
-      warn "analyse interrompue : relancer penny-go reprendra où elle s'est arrêtée"
+    "$LANCER" scan "$dossier" --ocr "${images_flag[@]+"${images_flag[@]}"}" "${limit[@]+"${limit[@]}"}" \
+      "${details[@]+"${details[@]}"}" || warn "analyse interrompue : relancer penny-go reprendra où elle s'est arrêtée"
   fi
 fi
 

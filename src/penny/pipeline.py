@@ -106,6 +106,7 @@ class Scanner:
         self.cache_dir, self.markdown_dir, self.max_bytes = cache_dir, markdown_dir, max_file_mb * 1024 * 1024
         self.progress = None
         self.ocr = False
+        self.images = True   # avec l'OCR : lire aussi les images (photos surtout, lent)
 
     def _step(self, name: str) -> None:
         if self.progress is not None:
@@ -172,7 +173,7 @@ class Scanner:
 
     # --- Traitement -----------------------------------------------------------------
     def pending(self, root: str) -> list[sqlite3.Row]:
-        return self.conn.execute(
+        rows = self.conn.execute(
             """SELECT i.* , p.state, p.hash AS done_hash, p.attempts FROM items i
                LEFT JOIN processing p ON p.item_id = i.id
                WHERE i.root = ? AND i.gone = 0 AND i.scope = 'analyser'
@@ -183,6 +184,16 @@ class Scanner:
                           'image', 'sans_texte',
                           'photo_sans_texte', 'ocr_sans_texte')))  -- OCR v1 : retentés une fois (page entière)
                ORDER BY i.path""", (root, MAX_ATTEMPTS, int(self.ocr))).fetchall()
+        if self.ocr and not self.images:  # images laissées « non lues », reprises plus tard
+            rows = [r for r in rows if not (r["ext"] in IMAGE_EXT and r["state"] == "no_text")]
+        return rows
+
+    def _priority(self, row: sqlite3.Row) -> int:
+        """Ordre de traitement : documents à texte d'abord (les plus utiles, les plus rapides),
+        puis scans à lire par OCR, puis images."""
+        if row["ext"] in IMAGE_EXT:
+            return 2
+        return 1 if row["state"] == "no_text" else 0
 
     def _set_state(self, item_id: str, hash_: str, state: str, reason: str | None = None, **paths) -> None:
         cols = {"local_path": paths.get("local_path"), "md_path": paths.get("md_path")}
@@ -202,7 +213,7 @@ class Scanner:
 
     def quick_decision(self, row: sqlite3.Row) -> tuple[str, str] | None:
         """État final décidable sans ouvrir le fichier, ou None s'il faut l'analyser."""
-        if row["ext"] in IMAGE_EXT and not self.ocr:
+        if row["ext"] in IMAGE_EXT and not (self.ocr and self.images):
             return "no_text", "image"
         if row["ext"] not in TEXT_EXT | DOCLING_EXT | IMAGE_EXT:
             return "skipped", "format_non_pris_en_charge"
@@ -328,6 +339,7 @@ class Scanner:
             else:
                 report.skipped += 1
         # 2. Documents à lire et analyser : c'est eux que --limit et l'avancement comptent.
+        heavy.sort(key=self._priority)  # tri stable : l'ordre des chemins est gardé à priorité égale
         self.progress = progress
         if progress is not None:
             progress.planned(len(heavy), limit, quick=len(todo) - len(heavy))

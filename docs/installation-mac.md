@@ -298,7 +298,7 @@ Il vérifie et fait, dans l'ordre, **ce qui manque seulement**, en demandant ava
 | 3. Dossier | menu des dossiers déjà ouverts à Penny, ou navigation dans le OneDrive | — |
 | 4. Accès | `penny-acces ajouter … --discret` (ne dit rien si c'est déjà bon) | 11.3 |
 | 5. Décisions | si des dossiers ne sont pas décidés : revue `penny dossiers` | 11.3 ter |
-| 6. Analyse | nombre de documents, durée estimée ; tout, ou un premier lot de 50 ; OCR compris ; noms des fichiers à l'écran si vous le voulez | 11.4, 11.4 bis |
+| 6. Analyse | nombre de documents, durée estimée ; images (photos) laissées de côté sauf demande ; documents à texte d'abord, puis scans, puis images ; tout, ou un premier lot de 50 ; noms des fichiers à l'écran si vous le voulez | 11.4, 11.4 bis |
 | 7. Questions | état du dossier, puis questions à Penny jusqu'à une ligne vide | 11.5 |
 
 `Ctrl-C` à tout moment : relancer `penny-go` reprend là où on en était. Les sections suivantes
@@ -526,8 +526,12 @@ Apple Vision en **page entière** (sinon le texte situé dans une zone classée 
 si le résultat reste trop maigre, **Apple Vision directement**, page par page, texte brut remis dans
 l'ordre de lecture. Les fichiers classés « illisibles » par la première version sont retentés une fois. Une image où l'OCR
 trouve trop peu de texte est une photo : classée « photo (OCR : pas de texte) », jamais reprise.
-Pour éviter d'OCRiser des milliers de photos de vacances : les mettre en *Inventaire seul* avec
-`penny-lancer dossiers "<dossier>" --revoir`.
+Pour éviter d'OCRiser des milliers de photos de vacances : `--sans-images` (les PDF scannés sont
+lus, les images attendent un passage `--ocr` ordinaire ; rien n'est perdu), ou mettre leurs dossiers
+en *Inventaire seul* avec `penny-lancer dossiers "<dossier>" --revoir`. `penny-go` laisse les images
+de côté par défaut. Ordre de traitement : documents à texte, puis scans, puis images.
+Constaté le 02/12 : dans un dossier riche en photos, 133 « sans texte » sur 163 fichiers traités en
+1 h 19 (71 s par fichier en moyenne).
 
 ### 11.5 bis Doublons (lecture seule)
 

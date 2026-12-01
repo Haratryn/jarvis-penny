@@ -109,8 +109,10 @@ def cmd_etat(cfg: Config, args) -> None:
     counts = scope_counts(conn, args.root)
     scanner.ocr = False
     plain = len(scanner.pending(args.root))
-    scanner.ocr = True
+    scanner.ocr, scanner.images = True, False
     with_ocr = len(scanner.pending(args.root))
+    scanner.images = True
+    with_images = len(scanner.pending(args.root))
     print("acces=ok")
     print(f"fichiers={rep.listed}")
     print(f"nouveaux={rep.new}")
@@ -118,6 +120,7 @@ def cmd_etat(cfg: Config, args) -> None:
         print(f"{scope}={counts.get(scope, 0)}")
     print(f"a_traiter={plain}")
     print(f"a_traiter_ocr={with_ocr - plain}")
+    print(f"a_traiter_images={with_images - with_ocr}")
     print(f"illisibles={rep.unreadable}")
 
 
@@ -175,7 +178,10 @@ def cmd_scan(cfg: Config, args) -> None:
                       cfg.max_file_mb)
     progress = Progress(details=args.details)
     scanner.ocr = args.ocr
-    if args.ocr:
+    scanner.images = not args.sans_images
+    if args.ocr and args.sans_images:
+        print("OCR activé pour les PDF scannés ; images laissées de côté (reprises par un passage --ocr).")
+    elif args.ocr:
         print("OCR activé : les PDF scannés et les images des dossiers à analyser sont lus par Apple Vision.")
     print(f"Inventaire de « {args.root} »…")
     try:
@@ -456,6 +462,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--limit", type=int, default=None, help="nombre maximal de fichiers à analyser ce passage")
     p.add_argument("--ocr", action="store_true",
                    help="lire aussi les PDF scannés et les images (Apple Vision, local) ; plus lent")
+    p.add_argument("--sans-images", action="store_true",
+                   help="avec --ocr : ne pas lire les images (photos surtout, lent) ; elles restent à reprendre")
     p.add_argument("--details", action="store_true",
                    help="afficher chaque document traité (chemin, résultat, durée) — pour votre écran seulement")
     p.add_argument("--confirmer-disparitions", action="store_true",

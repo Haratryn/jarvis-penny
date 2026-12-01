@@ -173,3 +173,28 @@ def test_ancien_echec_ocr_retente_une_fois(ocr, monkeypatch):
     assert len(ocr.calls) == n + 1 and by_name(ocr.conn)["facture-scan.pdf"][0] == "indexed"
     ocr.scanner.scan(ROOT)
     assert len(ocr.calls) == n + 1, "pas de nouvelle tentative ensuite"
+
+
+def test_ocr_sans_images_puis_reprise(ocr):
+    """--ocr --sans-images : les scans PDF sont lus, les images attendent (rien de perdu) ;
+    un passage --ocr ordinaire les reprend ensuite."""
+    ocr.scanner.ocr, ocr.scanner.images = True, False
+    ocr.scanner.scan(ROOT)
+    s = by_name(ocr.conn)
+    assert ocr.calls == ["facture-scan.pdf"]
+    assert s["facture-scan.pdf"][0] == "indexed" and s["note.txt"][0] == "indexed"
+    assert all(s[n] == ("no_text", "image") for n in ("ticket.jpg", "plage.jpg", "carte.heic"))
+    assert ocr.scanner.scan(ROOT).processed == 0, "relance sans images : rien à refaire"
+    ocr.scanner.images = True
+    ocr.scanner.scan(ROOT)
+    assert by_name(ocr.conn)["ticket.jpg"][0] == "indexed"
+
+
+def test_documents_avant_scans_avant_images(ocr, monkeypatch):
+    ocr.scanner.ocr = True
+    order = []
+    original = Scanner.process
+    monkeypatch.setattr(Scanner, "process", lambda self, root, row: order.append(row["ext"]) or original(self, root, row))
+    ocr.scanner.scan(ROOT)
+    # premier passage : un PDF neuf n'est pas encore connu comme scan ; les images restent à la fin
+    assert set(order[:2]) == {".txt", ".pdf"} and set(order[2:]) == {".jpg", ".heic"}

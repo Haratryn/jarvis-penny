@@ -44,7 +44,7 @@ fi''',
 
 def etat(**kw):
     base = dict(acces="ok", fichiers=10, nouveaux=0, a_decider=0, analyser=10, inventaire=0, ignorer=0,
-                a_traiter=0, a_traiter_ocr=0, illisibles=0)
+                a_traiter=0, a_traiter_ocr=0, a_traiter_images=0, illisibles=0)
     base.update(kw)
     return "Réveil de OneDrive…\n" + "\n".join(f"{k}={v}" for k, v in base.items()) + "\n"
 
@@ -105,14 +105,14 @@ def test_parcours_complet_ne_fait_que_ce_qui_manque(mac):
     assert f"lancer scan {target} --ocr" in log, "OCR toujours, sans les noms par défaut"
     assert f"lancer status {target}" in log
     assert f"lancer ask Où est mon avis d'impôt ? --root {target}" in log
-    assert "3 document(s) à analyser, plus 2 scan(s)" in r.stdout
+    assert "3 document(s), 2 scan(s) PDF" in r.stdout
 
 
 def test_rien_a_faire(mac):
     (mac.etats / "etat.last").write_text(etat())
     r, log = run(mac, "A TRIER", answers="\n")
     assert r.returncode == 0, r.stderr
-    assert "tout est à jour" in r.stdout
+    assert "rien à analyser" in r.stdout
     assert not any(l.startswith("lancer dossiers") or l.startswith("lancer scan") for l in log)
 
 
@@ -225,3 +225,18 @@ def test_lancer_rend_la_main_quand_sa_sortie_est_lue(tmp_path):
     assert "acces=ok" in r.stdout
     leftover = subprocess.run(["pgrep", "-f", "sleep 600"], capture_output=True, text=True).stdout
     assert leftover.strip() == "", "aucune boucle de réveil ne doit survivre"
+
+
+def test_images_laissees_de_cote_par_defaut(mac):
+    (mac.etats / "etat.last").write_text(etat(a_traiter=5, a_traiter_images=300))
+    # images : Entrée (non) ; analyse : Entrée (oui) ; noms : Entrée (non) ; fin
+    r, log = run(mac, "A TRIER", answers="\n\n\n\n")
+    assert f"lancer scan {mac.od / 'A TRIER'} --ocr --sans-images" in log
+    assert "--limit" not in " ".join(log), "5 documents : pas de lot"
+
+
+def test_images_lues_si_demande(mac):
+    (mac.etats / "etat.last").write_text(etat(a_traiter=5, a_traiter_images=300))
+    r, log = run(mac, "A TRIER", answers="o\nt\n\n\n\n")
+    assert f"lancer scan {mac.od / 'A TRIER'} --ocr" in log
+    assert "--sans-images" not in " ".join(log)
