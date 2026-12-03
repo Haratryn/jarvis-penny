@@ -113,9 +113,11 @@ def test_parcours_complet_ne_fait_que_ce_qui_manque(mac):
 
 def test_rien_a_faire(mac):
     (mac.etats / "etat.last").write_text(etat())
+    (mac.etats / "etat.last").write_text(etat(deja_analyses=6, deja_sans_texte=3, deja_non_pris_en_charge=1))
     r, log = run(mac, "A TRIER", answers="\n")
     assert r.returncode == 0, r.stderr
     assert "rien à analyser" in r.stdout
+    assert "6 analysés" in r.stdout and "3 sans texte" in r.stdout and "1 de format non pris" in r.stdout
     assert not any(l.startswith("lancer dossiers") or l.startswith("lancer scan") for l in log)
 
 

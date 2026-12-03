@@ -205,7 +205,7 @@ ok "Penny peut lire ce dossier"
 
 # État du dossier (inventaire : noms, tailles, dates ; rien n'est lu). Variables E_<clé> :
 # pas de tableau associatif, le bash de macOS (3.2) ne les connaît pas.
-STATE_KEYS="acces fichiers nouveaux a_decider analyser inventaire ignorer a_traiter a_traiter_ocr a_traiter_images illisibles"
+STATE_KEYS="acces fichiers nouveaux a_decider analyser inventaire ignorer a_traiter a_traiter_ocr a_traiter_images illisibles deja_analyses deja_sans_texte deja_non_pris_en_charge images_en_attente erreurs"
 read_state() {
   local out code=0 k v
   for k in $STATE_KEYS; do printf -v "E_$k" '%s' ""; done
@@ -232,7 +232,15 @@ read_state() {
 
 step "5. Inventaire et décisions"
 read_state
-ok "$E_fichiers fichiers ; $E_analyser à analyser, $E_inventaire en inventaire seul, $E_ignorer ignorés"
+ok "$E_fichiers fichiers : $E_analyser dans des dossiers à analyser, $E_inventaire en inventaire seul, $E_ignorer ignorés"
+if [[ "${E_analyser:-0}" -gt 0 ]]; then
+  info "Parmi les $E_analyser à analyser, déjà faits :"
+  info "  ${E_deja_analyses:-0} analysés (dans la mémoire de Penny)"
+  info "  ${E_deja_sans_texte:-0} sans texte (photos ou scans illisibles)"
+  info "  ${E_deja_non_pris_en_charge:-0} de format non pris en charge (psd, anciens Office…)"
+  [[ "${E_images_en_attente:-0}" -gt 0 ]] && info "  ${E_images_en_attente} images laissées de côté (lisibles plus tard par OCR)"
+  [[ "${E_erreurs:-0}" -gt 0 ]] && info "  ${E_erreurs} en erreur (nouvel essai automatique ; détail : penny-lancer docs --erreurs)"
+fi
 if [[ "$E_a_decider" -gt 0 ]]; then
   warn "$E_a_decider fichiers sont dans des dossiers pas encore décidés (rien n'y est lu)"
   info "Pour chaque sous-dossier : [Entrée] analyser, [i] inventaire seul, [x] ignorer, [p] plus tard."

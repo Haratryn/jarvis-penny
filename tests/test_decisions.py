@@ -184,6 +184,14 @@ def test_etat_compte_sans_rien_lire(lf, monkeypatch, capsys):
     cli.main(["etat", ROOT])
     out = dict(l.split("=") for l in capsys.readouterr().out.split())
     assert out["a_decider"] == "0" and int(out["a_traiter"]) == int(out["fichiers"])
+    assert out["deja_analyses"] == "0"
+    lf.scanner.scan(str(lf.top))  # forme unique, comme l'enregistre la ligne de commande
+    lf.conn.commit()
+    cli.main(["etat", ROOT])
+    out = dict(l.split("=") for l in capsys.readouterr().out.split())
+    done = sum(int(out[k]) for k in ("deja_analyses", "deja_sans_texte", "deja_non_pris_en_charge",
+                                    "images_en_attente", "erreurs"))
+    assert out["a_traiter"] == "0" and done == int(out["analyser"]) and int(out["deja_analyses"]) > 0
 
 
 def test_etat_acces_refuse(lf, monkeypatch, capsys):

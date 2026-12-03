@@ -122,6 +122,17 @@ def cmd_etat(cfg: Config, args) -> None:
     print(f"a_traiter_ocr={with_ocr - plain}")
     print(f"a_traiter_images={with_images - with_ocr}")
     print(f"illisibles={rep.unreadable}")
+    # Déjà traités, parmi les fichiers des dossiers à analyser (état actuel, contenu inchangé)
+    done = dict(conn.execute(
+        """SELECT CASE WHEN p.state = 'no_text' AND p.reason = 'image' THEN 'images_en_attente'
+                       ELSE p.state END, COUNT(*)
+           FROM items i JOIN processing p ON p.item_id = i.id AND p.hash = i.hash
+           WHERE i.root = ? AND i.gone = 0 AND i.scope = 'analyser' GROUP BY 1""", (args.root,)).fetchall())
+    print(f"deja_analyses={done.get('indexed', 0)}")
+    print(f"deja_sans_texte={done.get('no_text', 0)}")
+    print(f"deja_non_pris_en_charge={done.get('skipped', 0)}")
+    print(f"images_en_attente={done.get('images_en_attente', 0)}")
+    print(f"erreurs={done.get('error', 0)}")
 
 
 def _llm(cfg: Config) -> Ollama:
