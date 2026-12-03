@@ -20,6 +20,11 @@ REPO="${PENNY_REPO:-$HOME/GIT/penny}"
 OPT="${PENNY_OPT:-/opt/penny}"
 LANCER="${PENNY_LANCER:-/usr/local/bin/penny-lancer}"
 ACCES="${PENNY_ACCES:-/usr/local/bin/penny-acces}"
+SELF_BIN="${PENNY_GO_BIN:-/usr/local/bin/penny-go}"
+# Empreinte de CE script au lancement : après un déploiement, le fichier est remplacé, mais bash
+# continue d'exécuter l'ancienne version déjà ouverte. Comparer le fichier à lui-même ne voit
+# rien (défaut constaté le 02/12 : l'ancienne version a lancé l'OCR des images).
+SELF_SUM="$(cksum < "$0")"
 DEV_OLLAMA="http://127.0.0.1:11434"
 PENNY_OLLAMA="http://127.0.0.1:11435"
 SECONDS_PER_DOC=70      # mesuré le 02/12 (~71 s/doc) ; estimation grossière
@@ -83,9 +88,9 @@ if [[ -d "$REPO/.git" ]]; then
     if confirm "Installer la version du dépôt (mot de passe administrateur) ?" o; then
       (cd "$REPO" && sudo ./scripts/mac/deploy-penny.sh) || die "déploiement en échec (voir ci-dessus)"
       deployed="$head"
-      if [[ -x "$OPT/current/scripts/mac/penny-go" ]] && ! cmp -s "$0" "$OPT/current/scripts/mac/penny-go"; then
-        ok "Penny mise à jour ; l'assistant a changé : relancement"
-        exec /usr/local/bin/penny-go "$@"
+      if [[ -x "$SELF_BIN" && "$(cksum < "$SELF_BIN")" != "$SELF_SUM" ]]; then
+        ok "Penny mise à jour ; l'assistant a changé : relancement de la nouvelle version"
+        exec "$SELF_BIN" "$@"
       fi
     fi
   fi

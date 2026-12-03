@@ -29,7 +29,10 @@ esac''',
     "osascript": 'echo "osascript $*" >> "$LOG"; [[ -n "${STUBBORN:-}" ]] || echo "${UP/11434/}" > "$UP_FILE"',
     "pkill": 'echo "pkill $*" >> "$LOG"; echo "${UP/11434/}" > "$UP_FILE"',
     "sleep": 'exit 0',
-    "sudo": 'echo "sudo $*" >> "$LOG"; [[ "$1" == "-v" ]] && exit 0; exit 0',
+    # le déploiement remplace l'assistant installé par une « nouvelle version » si NEW_GO est fourni
+    "sudo": r'''echo "sudo $*" >> "$LOG"; [[ "$1" == "-v" ]] && exit 0
+[[ "$1" == ./scripts/mac/deploy-penny.sh && -n "${NEW_GO:-}" ]] && cp "$NEW_GO" "$PENNY_GO_BIN"
+exit 0''',
     "penny-acces": r'''echo "acces $*" >> "$LOG"
 if [[ "$1" == voir ]]; then cat "$VOIR" 2>/dev/null; fi''',
     # penny-lancer etat : réponses successives etat.1, etat.2…
@@ -150,6 +153,22 @@ def test_nouvelle_version_deployee(mac):
     r, log = run(mac, "A TRIER", answers="\n\n\n", BEHIND=2, HEAD_COMMIT="fedcba987654")
     assert "git -C " + mac.env["PENNY_REPO"] + " pull -q --ff-only" in log
     assert "sudo ./scripts/mac/deploy-penny.sh" in log
+
+
+def test_apres_deploiement_la_nouvelle_version_prend_la_main(mac):
+    """Régression du 02/12 : l'assistant installé était comparé à lui-même après le déploiement ;
+    l'ancienne version continuait (et lançait l'OCR des images)."""
+    installed = mac.tmp / "bin-go" / "penny-go"
+    installed.parent.mkdir()
+    installed.write_bytes(SCRIPT.read_bytes())
+    installed.chmod(0o755)
+    new = mac.tmp / "nouveau-penny-go"
+    new.write_text('#!/usr/bin/env bash\necho "NOUVELLE VERSION $*"\n')
+    new.chmod(0o755)
+    e = dict(mac.env, HEAD_COMMIT="fedcba987654", NEW_GO=str(new), PENNY_GO_BIN=str(installed))
+    r = subprocess.run(["bash", str(installed), "A TRIER"], env=e, input="\n", capture_output=True,
+                       text=True, timeout=60)
+    assert "NOUVELLE VERSION A TRIER" in r.stdout, r.stdout + r.stderr
 
 
 def test_deploiement_refuse_on_continue(mac):

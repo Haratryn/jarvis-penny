@@ -198,3 +198,19 @@ def test_documents_avant_scans_avant_images(ocr, monkeypatch):
     ocr.scanner.scan(ROOT)
     # premier passage : un PDF neuf n'est pas encore connu comme scan ; les images restent à la fin
     assert set(order[:2]) == {".txt", ".pdf"} and set(order[2:]) == {".jpg", ".heic"}
+
+
+def test_extensions_en_majuscules(ocr, tmp_path):
+    """« IMG_0001.JPG » est une image comme « .jpg » : laissée de côté avec --sans-images."""
+    top = next(tmp_path.glob("OneDrive-Personnel")) / ROOT
+    (top / "Photos/IMG_0001.JPG").write_bytes(b"\xff\xd8 photo")
+    (top / "Scans/SCAN.PDF").write_bytes(b"%PDF-1.4 scan")
+    ocr.scanner.ocr, ocr.scanner.images = True, False
+    OCR_RESULTS["SCAN.PDF"] = SCAN_TEXT
+    try:
+        ocr.scanner.scan(ROOT)
+    finally:
+        del OCR_RESULTS["SCAN.PDF"]
+    s = by_name(ocr.conn)
+    assert s["IMG_0001.JPG"] == ("no_text", "image") and "IMG_0001.JPG" not in ocr.calls
+    assert s["SCAN.PDF"][0] == "indexed"
