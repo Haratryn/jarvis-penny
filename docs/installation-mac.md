@@ -287,6 +287,7 @@ Une fois Penny déployée (11.2), **une seule commande**, depuis votre compte :
 ```
 $ penny-go                    # choisir le dossier dans un menu
 $ penny-go "<dossier>"        # ou le donner directement (chemin complet, ~/…, ou relatif au OneDrive)
+$ penny-go --tous             # tous les dossiers déjà ouverts à Penny, l'un après l'autre
 ```
 Il vérifie et fait, dans l'ordre, **ce qui manque seulement**, en demandant avant chaque action
 (Entrée = réponse proposée en majuscule) :
@@ -295,10 +296,10 @@ Il vérifie et fait, dans l'ordre, **ce qui manque seulement**, en demandant ava
 |---|---|---|
 | 1. Version | récupère la nouvelle version (`git pull`) et la déploie si besoin | 11.2 |
 | 2. Modèles | propose de quitter l'Ollama de votre compte ; relance celui de Penny s'il ne répond pas | 10, 11.3 bis |
-| 3. Dossier | menu des dossiers déjà ouverts à Penny, ou navigation dans le OneDrive | — |
+| 3. Dossiers | menu des dossiers déjà ouverts à Penny (`t` = tous, choix par défaut s'il y en a plusieurs), ou navigation dans le OneDrive. Un dossier comprend toujours toute sa sous-arborescence | — |
 | 4. Accès | `penny-acces ajouter … --discret` (ne dit rien si c'est déjà bon) | 11.3 |
 | 5. Décisions | si des dossiers ne sont pas décidés : revue `penny dossiers` | 11.3 ter |
-| 6. Analyse | nombre de documents, durée estimée ; images (photos) laissées de côté sauf demande ; documents à texte d'abord, puis scans, puis images ; tout, ou un premier lot de 50 ; noms des fichiers à l'écran si vous le voulez | 11.4, 11.4 bis |
+| 6. Analyse | une seule série de questions pour tous les dossiers, puis analyse de chacun avec du travail, l'un après l'autre (un dossier illisible est sauté) ; nombre de documents, durée estimée ; images (photos) laissées de côté sauf demande ; documents à texte d'abord, puis scans, puis images ; tout, ou un premier lot de 50 ; noms des fichiers à l'écran si vous le voulez | 11.4, 11.4 bis |
 | 7. Questions | état du dossier, puis questions à Penny jusqu'à une ligne vide | 11.5 |
 
 `Ctrl-C` à tout moment : relancer `penny-go` reprend là où on en était. Les sections suivantes

@@ -3,6 +3,8 @@
 #
 #   penny-go                 choisir un dossier dans un menu
 #   penny-go "<dossier>"     chemin complet, ~/…, ou relatif à la racine OneDrive
+#   penny-go --tous          tous les dossiers déjà ouverts à Penny, l'un après l'autre
+# Un dossier comprend toujours toute sa sous-arborescence.
 #
 # Étapes (chacune sautée si elle est déjà faite) :
 #   1. Penny à jour : dépôt récupéré et version déployée = dernière version ;
@@ -167,47 +169,62 @@ browse() {  # navigation dans le OneDrive (sur votre écran) ; renvoie le dossie
   done
 }
 
-step "3. Dossier"
-if [[ $# -ge 1 ]]; then
-  dossier="$1"
-  [[ "$dossier" == "~/"* ]] && dossier="$HOME/${dossier#"~/"}"
-  [[ "$dossier" == /* ]] || dossier="${roots[0]}/${dossier#/}"
-  dossier="${dossier%/}"
-  [[ -d "$dossier" ]] || die "dossier introuvable (nom différent ? accents, espaces, majuscules)"
+step "3. Dossiers"
+known=()
+while IFS= read -r line; do
+  line="${line#"${line%%[![:space:]]*}"}"
+  [[ "$line" == "~/"* ]] && known+=("$HOME/${line#"~/"}")
+done < <("$ACCES" voir 2>/dev/null || true)
+
+dossiers=()
+if [[ "${1:-}" == "--tous" ]]; then
+  [[ ${#known[@]} -gt 0 ]] || die "aucun dossier n'est encore ouvert à Penny : penny-go \"<dossier>\""
+  dossiers=("${known[@]}")
+elif [[ $# -ge 1 ]]; then
+  d="$1"
+  [[ "$d" == "~/"* ]] && d="$HOME/${d#"~/"}"
+  [[ "$d" == /* ]] || d="${roots[0]}/${d#/}"
+  d="${d%/}"
+  [[ -d "$d" ]] || die "dossier introuvable (nom différent ? accents, espaces, majuscules)"
+  dossiers=("$d")
 else
-  known=()
-  while IFS= read -r line; do
-    line="${line#"${line%%[![:space:]]*}"}"
-    [[ "$line" == "~/"* ]] && known+=("$HOME/${line#"~/"}")
-  done < <("$ACCES" voir 2>/dev/null || true)
-  echo "  Dossiers déjà ouverts à Penny :"
+  echo "  Dossiers déjà ouverts à Penny (chacun avec toute sa sous-arborescence) :"
   [[ ${#known[@]} -gt 0 ]] || echo "     (aucun)"
   for ((i = 0; i < ${#known[@]}; i++)); do printf '    %2d) %s\n' $((i + 1)) "${known[$i]#"${roots[0]}"/}"; done
   printf '    %2d) un autre dossier du OneDrive…\n' $(( ${#known[@]} + 1 ))
   default=1
+  if [[ ${#known[@]} -gt 1 ]]; then
+    echo "     t) tous les dossiers ouverts, l'un après l'autre"
+    default=t
+  fi
   read -r -p "  → choix [$default] : " choice || choice=""
   choice="${choice:-$default}"
-  [[ "$choice" =~ ^[0-9]+$ ]] || die "choix invalide"
-  if (( choice >= 1 && choice <= ${#known[@]} )); then
-    dossier="${known[$((choice - 1))]}"
-  elif (( choice == ${#known[@]} + 1 )); then
-    dossier="$(browse)"
-    [[ -n "$dossier" ]] || exit 0
+  if [[ "$choice" == t || "$choice" == T ]] && [[ ${#known[@]} -gt 0 ]]; then
+    dossiers=("${known[@]}")
+  elif [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#known[@]} )); then
+    dossiers=("${known[$((choice - 1))]}")
+  elif [[ "$choice" =~ ^[0-9]+$ ]] && (( choice == ${#known[@]} + 1 )); then
+    d="$(browse)"
+    [[ -n "$d" ]] || exit 0
+    dossiers=("$d")
   else
     die "choix invalide"
   fi
 fi
-ok "dossier : ${dossier#"$HOME"/}"
+for d in "${dossiers[@]}"; do ok "${d#"${roots[0]}"/}"; done
 
 step "4. Accès de Penny"
-"$ACCES" ajouter "$dossier" --discret || die "accès impossible à donner (voir ci-dessus)"
-ok "Penny peut lire ce dossier"
+for d in "${dossiers[@]}"; do
+  "$ACCES" ajouter "$d" --discret || die "accès impossible à donner pour ${d#"${roots[0]}"/} (voir ci-dessus)"
+done
+ok "Penny peut lire $( (( ${#dossiers[@]} > 1 )) && echo "ces ${#dossiers[@]} dossiers" || echo "ce dossier")"
 
-# État du dossier (inventaire : noms, tailles, dates ; rien n'est lu). Variables E_<clé> :
+# État d'un dossier (inventaire : noms, tailles, dates ; rien n'est lu). Variables E_<clé> :
 # pas de tableau associatif, le bash de macOS (3.2) ne les connaît pas.
+# Renvoie 1 si le dossier est à sauter (illisible, inventaire abandonné) : les autres continuent.
 STATE_KEYS="acces fichiers nouveaux a_decider analyser inventaire ignorer a_traiter a_traiter_ocr a_traiter_images illisibles deja_analyses deja_sans_texte deja_non_pris_en_charge images_en_attente erreurs"
 read_state() {
-  local out code=0 k v
+  local dossier="$1" out code=0 k v
   for k in $STATE_KEYS; do printf -v "E_$k" '%s' ""; done
   out="$("$LANCER" etat "$dossier" 2>/dev/null)" || code=$?
   while IFS='=' read -r k v; do
@@ -216,44 +233,63 @@ read_state() {
   case "$E_acces" in
     ok) return 0 ;;
     refuse)
-      warn "Penny ne peut pas lire ce dossier malgré les droits. Diagnostic :"
+      warn "Penny ne peut pas lire ce dossier malgré les droits : dossier sauté. Diagnostic :"
       "$LANCER" onedrive check "$dossier" || true
       info "Si un niveau est « BLOQUÉ … TCC » : Réglages Système → Confidentialité et sécurité →"
       info "Fichiers et dossiers → votre terminal → OneDrive (tutoriel 11.3, point 4)."
-      exit 1 ;;
+      return 1 ;;
     inventaire_abandonne)
-      warn "Beaucoup de fichiers connus ont disparu du dossier : inventaire abandonné sans rien changer."
+      warn "Beaucoup de fichiers connus ont disparu : inventaire abandonné sans rien changer, dossier sauté."
       info "Vérifiez dans le Finder. S'ils ont vraiment été supprimés ou déplacés :"
       info "penny-lancer scan \"$dossier\" --confirmer-disparitions"
-      exit 1 ;;
-    *) die "état du dossier illisible (code $code) : penny-lancer etat \"$dossier\"" ;;
+      return 1 ;;
+    *) warn "état du dossier illisible (code $code) : penny-lancer etat \"$dossier\" ; dossier sauté"
+       return 1 ;;
   esac
 }
 
-step "5. Inventaire et décisions"
-read_state
-ok "$E_fichiers fichiers : $E_analyser dans des dossiers à analyser, $E_inventaire en inventaire seul, $E_ignorer ignorés"
-if [[ "${E_analyser:-0}" -gt 0 ]]; then
-  info "Parmi les $E_analyser à analyser, déjà faits :"
-  info "  ${E_deja_analyses:-0} analysés (dans la mémoire de Penny)"
-  info "  ${E_deja_sans_texte:-0} sans texte (photos ou scans illisibles)"
-  info "  ${E_deja_non_pris_en_charge:-0} de format non pris en charge (psd, anciens Office…)"
-  [[ "${E_images_en_attente:-0}" -gt 0 ]] && info "  ${E_images_en_attente} images laissées de côté (lisibles plus tard par OCR)"
-  [[ "${E_erreurs:-0}" -gt 0 ]] && info "  ${E_erreurs} en erreur (nouvel essai automatique ; détail : penny-lancer docs --erreurs)"
-fi
-if [[ "$E_a_decider" -gt 0 ]]; then
-  warn "$E_a_decider fichiers sont dans des dossiers pas encore décidés (rien n'y est lu)"
-  info "Pour chaque sous-dossier : [Entrée] analyser, [i] inventaire seul, [x] ignorer, [p] plus tard."
-  if confirm "Les passer en revue maintenant ?" o; then
-    "$LANCER" dossiers "$dossier" || true
-    read_state
+show_state() {
+  ok "$E_fichiers fichiers : $E_analyser dans des dossiers à analyser, $E_inventaire en inventaire seul, $E_ignorer ignorés"
+  if [[ "${E_analyser:-0}" -gt 0 ]]; then
+    info "Parmi les $E_analyser à analyser, déjà faits :"
+    info "  ${E_deja_analyses:-0} analysés (dans la mémoire de Penny)"
+    info "  ${E_deja_sans_texte:-0} sans texte (photos ou scans illisibles)"
+    info "  ${E_deja_non_pris_en_charge:-0} de format non pris en charge (psd, anciens Office…)"
+    [[ "${E_images_en_attente:-0}" -gt 0 ]] && info "  ${E_images_en_attente} images laissées de côté (lisibles plus tard par OCR)"
+    [[ "${E_erreurs:-0}" -gt 0 ]] && info "  ${E_erreurs} en erreur (nouvel essai automatique ; détail : penny-lancer docs --erreurs)"
   fi
-fi
+  return 0
+}
+
+step "5. Inventaire et décisions"
+work_dirs=(); work_todo=(); work_ocr=(); work_images=()
+T_todo=0; T_ocr=0; T_images=0; readable=0
+for d in "${dossiers[@]}"; do
+  (( ${#dossiers[@]} > 1 )) && echo "  ${B}${d#"${roots[0]}"/}${N}"
+  read_state "$d" || continue
+  readable=$(( readable + 1 ))
+  show_state
+  if [[ "$E_a_decider" -gt 0 ]]; then
+    warn "$E_a_decider fichiers sont dans des sous-dossiers pas encore décidés (rien n'y est lu)"
+    info "Pour chaque sous-dossier : [Entrée] analyser, [i] inventaire seul, [x] ignorer, [p] plus tard."
+    if confirm "Les passer en revue maintenant ?" o; then
+      "$LANCER" dossiers "$d" || true
+      read_state "$d" || continue
+    fi
+  fi
+  if (( E_a_traiter + E_a_traiter_ocr + ${E_a_traiter_images:-0} > 0 )); then
+    work_dirs+=("$d"); work_todo+=("$E_a_traiter"); work_ocr+=("$E_a_traiter_ocr")
+    work_images+=("${E_a_traiter_images:-0}")
+    T_todo=$(( T_todo + E_a_traiter )); T_ocr=$(( T_ocr + E_a_traiter_ocr ))
+    T_images=$(( T_images + ${E_a_traiter_images:-0} ))
+  fi
+done
+
+(( readable > 0 )) || exit 1
 
 # ── 6. Analyse ───────────────────────────────────────────────────────────────
 step "6. Analyse"
-todo="$E_a_traiter"; ocr="$E_a_traiter_ocr"; images="${E_a_traiter_images:-0}"
-images_flag=()
+images_flag=(); images=$T_images
 if (( images > 0 )); then
   echo "  $images image(s) (photos, captures…) pourraient être lues par OCR : environ $(duration $(( images * SECONDS_PER_IMAGE )))."
   info "Utile pour les papiers photographiés, inutile pour les photos ; elles peuvent attendre un autre passage."
@@ -261,35 +297,48 @@ if (( images > 0 )); then
     images_flag=(--sans-images); images=0
   fi
 fi
-if (( todo + ocr + images == 0 )); then
+if (( T_todo + T_ocr + images == 0 )); then
   ok "rien à analyser maintenant"
 else
-  est=$(( todo * SECONDS_PER_DOC + ocr * SECONDS_PER_OCR + images * SECONDS_PER_IMAGE ))
-  echo "  à traiter : $todo document(s)$( (( ocr > 0 )) && echo ", $ocr scan(s) PDF")$( (( images > 0 )) && echo ", $images image(s)")"
-  info "ordre : documents avec texte d'abord, puis scans, puis images"
+  est=$(( T_todo * SECONDS_PER_DOC + T_ocr * SECONDS_PER_OCR + images * SECONDS_PER_IMAGE ))
+  echo "  à traiter : $T_todo document(s)$( (( T_ocr > 0 )) && echo ", $T_ocr scan(s) PDF")$( (( images > 0 )) && echo ", $images image(s)")$( (( ${#work_dirs[@]} > 1 )) && echo ", dans ${#work_dirs[@]} dossiers traités l'un après l'autre")"
+  info "ordre dans chaque dossier : documents avec texte d'abord, puis scans, puis images"
   echo "  durée estimée : environ $(duration "$est") (Mac branché conseillé ; il ne se mettra pas en veille)"
   limit=()
-  if (( todo + ocr + images > BIG_BATCH )); then
-    read -r -p "  → [T]out maintenant, ou un premier [l]ot de 50 pour vérifier ? " ans || ans=""
+  if (( T_todo + T_ocr + images > BIG_BATCH )); then
+    read -r -p "  → [T]out maintenant, ou un premier [l]ot de 50 pour vérifier$( (( ${#work_dirs[@]} > 1 )) && echo " (50 par dossier)") ? " ans || ans=""
     case "$ans" in l*|L*) limit=(--limit 50) ;; esac
   fi
   if confirm "Lancer l'analyse ?" o; then
     details=()
     confirm "Afficher le nom de chaque fichier pendant l'analyse (écran seulement) ?" n && details=(--details)
-    "$LANCER" scan "$dossier" --ocr "${images_flag[@]+"${images_flag[@]}"}" "${limit[@]+"${limit[@]}"}" \
-      "${details[@]+"${details[@]}"}" || warn "analyse interrompue : relancer penny-go reprendra où elle s'est arrêtée"
+    for ((i = 0; i < ${#work_dirs[@]}; i++)); do
+      n=$(( work_todo[i] + work_ocr[i] ))
+      [[ ${#images_flag[@]} -eq 0 ]] && n=$(( n + work_images[i] ))
+      (( n > 0 )) || continue
+      d="${work_dirs[$i]}"
+      (( ${#work_dirs[@]} > 1 )) && echo && echo "  ${B}[$((i + 1))/${#work_dirs[@]}] ${d#"${roots[0]}"/}${N} — $n fichier(s)"
+      "$LANCER" scan "$d" --ocr "${images_flag[@]+"${images_flag[@]}"}" "${limit[@]+"${limit[@]}"}" \
+        "${details[@]+"${details[@]}"}" || warn "analyse de ce dossier interrompue : relancer penny-go reprendra où elle s'est arrêtée"
+    done
   fi
 fi
 
 # ── 7. État et questions ─────────────────────────────────────────────────────
 step "7. État"
-"$LANCER" status "$dossier" || true
+scope=()
+if (( ${#dossiers[@]} == 1 )); then
+  scope=(--root "${dossiers[0]}")
+  "$LANCER" status "${dossiers[0]}" || true
+else
+  "$LANCER" status || true
+fi
 
 echo
 echo "  Posez vos questions à Penny (elle cite ses sources). Entrée sur une ligne vide pour quitter."
 while true; do
   read -r -p "  ${B}?${N} " q || break
   [[ -n "$q" ]] || break
-  "$LANCER" ask "$q" --root "$dossier" || true
+  "$LANCER" ask "$q" "${scope[@]+"${scope[@]}"}" || true
 done
 echo "  À bientôt. Pour Claude, seul « penny-lancer diag » est transmissible."

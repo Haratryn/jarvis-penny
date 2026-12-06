@@ -261,3 +261,38 @@ def test_images_lues_si_demande(mac):
     r, log = run(mac, "A TRIER", answers="o\nt\n\n\n\n")
     assert f"lancer scan {mac.od / 'A TRIER'} --ocr" in log
     assert "--sans-images" not in " ".join(log)
+
+
+def test_tous_les_dossiers_ouverts_enchaines(mac):
+    (mac.tmp / "voir").write_text("Dossiers lisibles par Penny :\n"
+                                  "  ~/Library/CloudStorage/OneDrive-Personnel/A TRIER\n"
+                                  "  ~/Library/CloudStorage/OneDrive-Personnel/Administratif\n")
+    (mac.etats / "etat.1").write_text(etat(a_traiter=4))                  # A TRIER
+    (mac.etats / "etat.2").write_text(etat(a_traiter=0, a_decider=0))    # Administratif : à jour
+    (mac.etats / "etat.last").write_text(etat())
+    # choix : Entrée = t (tous) ; analyse : Entrée ; noms : Entrée (non) ; questions : fin
+    r, log = run(mac, answers="\n\n\n\n")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "t) tous les dossiers ouverts" in r.stdout
+    scans = [l for l in log if l.startswith("lancer scan")]
+    assert scans == [f"lancer scan {mac.od / 'A TRIER'} --ocr"], "seul le dossier qui a du travail"
+    assert "lancer status" in log, "état global"
+
+
+def test_option_tous_et_dossier_illisible_saute(mac):
+    (mac.tmp / "voir").write_text("  ~/Library/CloudStorage/OneDrive-Personnel/A TRIER\n"
+                                  "  ~/Library/CloudStorage/OneDrive-Personnel/Administratif\n")
+    (mac.etats / "etat.1").write_text("acces=refuse\n")
+    (mac.etats / "etat.2").write_text(etat(a_traiter=2))
+    r, log = run(mac, "--tous", answers="\n\n\n")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "dossier sauté" in r.stdout
+    assert [l for l in log if l.startswith("lancer scan")] == [f"lancer scan {mac.od / 'Administratif'} --ocr"]
+
+
+def test_ask_sur_tous_les_dossiers(mac):
+    (mac.tmp / "voir").write_text("  ~/Library/CloudStorage/OneDrive-Personnel/A TRIER\n"
+                                  "  ~/Library/CloudStorage/OneDrive-Personnel/Administratif\n")
+    (mac.etats / "etat.last").write_text(etat())
+    r, log = run(mac, "--tous", answers="Où est le contrat ?\n\n")
+    assert "lancer ask Où est le contrat ?" in log
