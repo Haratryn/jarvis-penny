@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .llm import LLM
+from .facts import Fact, relevant as relevant_facts
 from .people import Person, document_people, is_possessive, load as load_people, me
 
 TOP_K = 8
@@ -26,7 +27,9 @@ ANSWER_SYSTEM = (
     "une autre personne. Si les extraits utiles concernent plusieurs personnes, réponds séparément pour "
     "chacune en la nommant, sans choisir entre elles. Tu peux tirer une conclusion évidente des extraits "
     "(par exemple, une licence ou une cotisation au nom de l'utilisateur indique son club) en disant sur "
-    "quoi elle repose."
+    "quoi elle repose. Des faits déclarés par l'utilisateur ([F1], [F2]…) peuvent précéder les extraits : "
+    "ils sont prioritaires sur ce que tu déduis des documents ; cite-les [F1]. Si un extrait contredit un "
+    "fait déclaré, donne le fait déclaré et signale la contradiction avec sa source."
 )
 NO_IDENTITY = ("Penny ne sait pas encore qui vous êtes : ces sources peuvent concerner un proche. "
                "Pour le lui indiquer : penny-lancer moi")
@@ -51,6 +54,7 @@ class Answer:
     related: list[Passage] = field(default_factory=list)  # « je n'ai pas trouvé » : documents liés
     trace: list[str] = field(default_factory=list)        # --expliquer : écran de l'utilisateur
     counts: dict = field(default_factory=dict)            # --expliquer : nombres seuls (transmissibles)
+    facts: list[Fact] = field(default_factory=list)       # faits déclarés cités
 
 
 def fts_query(question: str) -> str:
@@ -105,7 +109,7 @@ class Searcher:
         rows = self.conn.execute(f"SELECT c.id, c.embedding {scope}", args).fetchall()
         if rows:
             matrix = np.vstack([np.frombuffer(r["embedding"], dtype=np.float32) for r in rows])
-            sims = matrix @ self.llm.embed([question])[0]
+            sims = matrix @ self._qvec(question)
             for n, idx in enumerate(np.argsort(-sims)[:50]):
                 cid = rows[idx]["id"]
                 if sims[idx] < MIN_SIMILARITY and cid not in fts_hits:
@@ -122,10 +126,17 @@ class Searcher:
                                     r["title"], r["doc_date"]))
         return passages
 
+    def _qvec(self, question: str) -> np.ndarray:
+        cache = self.__dict__.setdefault("_qcache", {})
+        if question not in cache:
+            cache[question] = self.llm.embed([question])[0]
+        return cache[question]
+
     def ask(self, question: str, root: str | None = None) -> Answer:
         scope_text = perimeter(self.conn, root)
         passages = self.retrieve(question, root)
-        if not passages:
+        facts = relevant_facts(self.conn, question, self._qvec(question), self.llm)
+        if not passages and not facts:
             return Answer(NOT_FOUND, [], scope_text)
         people = load_people(self.conn)
         myself = me(people)
@@ -151,7 +162,7 @@ class Searcher:
             for p in others_only:
                 set_aside += [o for o in owners[p.item_id] if o not in set_aside]
             passages = kept
-        if not passages:  # tout concerne d'autres personnes : rien n'est donné au modèle comme « à vous »
+        if not passages and not facts:  # tout concerne d'autres personnes : rien n'est donné comme « à vous »
             text = NOT_FOUND + " Aucun document trouvé ne vous concerne."
             notes = self._people_notes([], owners, people, myself, possessive, set_aside)
             related = list({p.item_id: p for p in others_only}.values())[:3]
@@ -168,10 +179,21 @@ class Searcher:
             return ("\nPersonnes concernées : " + ", ".join(o.label() for o in found) if found
                     else "\nPersonnes concernées : titulaire non identifié")
 
-        context = "\n\n".join(
+        declared = "".join(f"[F{n}] (déclaré par l'utilisateur le {f.date()}) {f.text}\n"
+                           for n, f in enumerate(facts, 1))
+        context = (f"Faits déclarés par l'utilisateur (prioritaires) :\n{declared}\n" if facts else "") + "\n\n".join(
             f"[{n}] Fichier : {p.path}" + (f" (daté du {p.doc_date})" if p.doc_date else "") + who(p)
             + f"\n{p.text}" for n, p in enumerate(passages, 1))
         raw = self.llm.chat(ANSWER_SYSTEM, f"Extraits :\n\n{context}\n\nQuestion : {question}")
+        cited_facts: list[int] = []
+        def keep_fact(match: re.Match) -> str:
+            n = int(match.group(1))
+            if 1 <= n <= len(facts):
+                if n not in cited_facts:
+                    cited_facts.append(n)
+                return f"[F{cited_facts.index(n) + 1}]"
+            return ""
+        raw = re.sub(r"\[F(\d+)\]", keep_fact, raw)
         # Contrôle : seules les citations qui renvoient à un extrait réellement fourni sont gardées.
         cited = []
         def keep(match: re.Match) -> str:
@@ -182,7 +204,7 @@ class Searcher:
                 return f"[{cited.index(n) + 1}]"
             return ""
         text = re.sub(r"\[(\d+)\]", keep, raw).strip()
-        if not cited and NOT_FOUND not in text:
+        if not cited and not cited_facts and NOT_FOUND not in text:
             text += "\n(Réponse sans source vérifiable : à prendre avec prudence.)"
         sources = [passages[n - 1] for n in cited]
         notes = self._people_notes(sources, owners, people, myself, possessive, set_aside)
@@ -198,8 +220,9 @@ class Searcher:
                   "donnes_au_modele": len(passages), "cites": len(sources),
                   "reponse": "non_trouvee" if NOT_FOUND in text else "donnee",
                   "question_possessive": int(possessive), "identite_declaree": int(myself is not None),
-                  "personnes_declarees": len(people)}
-        return Answer(text, sources, scope_text, related, trace, counts)
+                  "personnes_declarees": len(people), "faits_lies": len(facts),
+                  "faits_cites": len(cited_facts)}
+        return Answer(text, sources, scope_text, related, trace, counts, [facts[n - 1] for n in cited_facts])
 
     @staticmethod
     def _people_notes(sources: list[Passage], owners: dict[str, list[Person]], people: list[Person],

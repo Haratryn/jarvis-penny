@@ -83,11 +83,20 @@ def status_text(conn: sqlite3.Connection, root: str | None = None) -> str:
     return "\n".join(lines)
 
 
+def _count(conn: sqlite3.Connection, table: str, where: str = "") -> int:
+    try:
+        return conn.execute(f"SELECT COUNT(*) FROM {table} {where}").fetchone()[0]
+    except sqlite3.OperationalError:
+        return 0
+
+
 def diag_text(conn: sqlite3.Connection, llm_model: str, embed_model: str) -> str:
     """Rapport anonymisé : compteurs uniquement."""
     out = [f"Penny {__version__} — {platform.system()} {platform.machine()}",
            f"Modèles : génération {llm_model}, vecteurs {embed_model}",
            f"Dossiers analysés : {conn.execute('SELECT COUNT(DISTINCT root) FROM items').fetchone()[0]}",
+           f"Déclarations de l'utilisateur : {_count(conn, 'people')} personne(s), "
+           f"{_count(conn, 'facts', 'WHERE replaced_by IS NULL')} fait(s) en vigueur",
            "Fichiers par état :"]
     for r in conn.execute(
             """SELECT CASE WHEN p.hash = i.hash THEN p.state ELSE 'listed' END AS state,

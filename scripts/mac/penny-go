@@ -377,9 +377,15 @@ fi
 
 echo
 echo "  Posez vos questions à Penny (elle cite ses sources). Entrée sur une ligne vide pour quitter."
+echo "  Réponse fausse ? Dites-lui le vrai, précédé de « ! » : ! Mon club de basket est …"
 while true; do
   read -r -p "  ${B}?${N} " q || break
   [[ -n "$q" ]] || break
+  if [[ "$q" == "!"* ]]; then
+    q="${q#!}"; q="${q#"${q%%[![:space:]]*}"}"
+    [[ -n "$q" ]] && { "$LANCER" retenir "$q" || true; }
+    continue
+  fi
   "$LANCER" ask "$q" "${scope[@]+"${scope[@]}"}" || true
 done
 echo "  À bientôt. Pour Claude, seul « penny-lancer diag » est transmissible."

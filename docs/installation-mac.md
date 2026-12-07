@@ -604,6 +604,29 @@ Effet sur les réponses (règles de Penny, pas jugement du modèle) :
 Testé sur une famille inventée (trois cartes d'identité). À vérifier sur vos documents : un nom mal
 lu par l'OCR ou écrit autrement (nom de naissance) ne sera pas reconnu → `--alias`.
 
+### 11.5 quinquies Dire à Penny ce qu'aucun document ne dit clairement : `penny retenir`
+
+**Constaté le 07/12** : à « Quel est mon club de basket ? », Penny a cité une source et donné un
+club faux : aucun document ne dit clairement lequel est le vôtre (feuilles de match, convocations…).
+
+```
+$ penny-lancer retenir "Mon club de basket est …"
+$ penny-lancer retenir --liste           # en vigueur et historique
+$ penny-lancer retenir --oublier 3       # effacé pour de bon (versions antérieures comprises)
+```
+Dans `penny-go`, à l'étape des questions : `! Mon club de basket est …`.
+
+- Le fait est gardé tel que vous l'avez dit, daté, sous le compte `penny` (base +
+  `penny-data/decisions/faits.md`). `penny diag` ne donne que leur nombre.
+- À chaque question, les faits liés (sens proche ou mots en commun) sont donnés au modèle **avant**
+  les extraits, comme **prioritaires** ; la réponse les cite `[F1]` et les rappelle sous « Ce que
+  vous avez déclaré ». Si un document les contredit, la réponse doit le signaler.
+- Un nouveau fait sur le même sujet : Penny demande s'il remplace l'ancien ; l'ancien est gardé
+  dans l'historique avec sa date, mais n'est plus utilisé.
+- Valable pour toute information stable : employeur, assureur, médecin traitant, club…
+
+Seuils de rapprochement (fait lié à la question, même sujet) : **supposés**, à ajuster à l'usage.
+
 ### 11.5 quater Mise à jour automatique chaque nuit : `penny-auto`
 
 ```

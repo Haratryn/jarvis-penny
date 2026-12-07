@@ -271,6 +271,44 @@ def _review(conn, decisions, root: str, parent: str, export, revoir: bool) -> No
             export()
 
 
+def cmd_retenir(cfg: Config, args) -> None:
+    """Faits déclarés : prioritaires sur les déductions tirées des documents."""
+    from . import facts as F
+    conn = db.connect(cfg.db_path)
+    export_path = cfg.data_dir / "decisions" / "faits.md"
+    try:
+        if args.oublier is not None:
+            print("Oublié (effacé, versions antérieures comprises)." if F.forget(conn, args.oublier)
+                  else "Aucun fait avec ce numéro.")
+        elif args.liste or not args.fait:
+            facts, old = F.current(conn), F.history(conn)
+            print("\n".join(f"  [{f.id}] {f.text} — le {f.date()}" for f in facts) or "  Aucun fait déclaré.")
+            if old and args.liste:
+                print("Remplacés :")
+                print("\n".join(f"  [{f.id}] {f.text} — le {f.date()}, remplacé par [{f.replaced_by}]" for f in old))
+            if not args.fait and not args.liste:
+                print('Pour en ajouter : penny retenir "Mon club de basket est …"')
+            return
+        else:
+            llm = _llm(cfg)
+            replaces = list(args.remplace or [])
+            if not replaces:
+                for old in F.same_subject(conn, llm, args.fait):
+                    try:
+                        ans = input(f"Remplace-t-il « {old.text} » (le {old.date()}) ? [o/N] ").strip().lower()
+                    except EOFError:
+                        ans = ""
+                    if ans.startswith(("o", "y")):
+                        replaces.append(old.id)
+            f = F.declare(conn, llm, args.fait, replaces)
+            print(f"Retenu [{f.id}] : {f.text}" + (" (l'ancien est gardé dans l'historique)" if replaces else ""))
+        F.export_markdown(conn, export_path)
+    except ValueError as exc:
+        sys.exit(f"Refusé : {exc}.")
+    finally:
+        conn.close()
+
+
 def cmd_moi(cfg: Config, args) -> None:
     """Qui est « moi », qui sont les proches : proposé d'après les fiches, confirmé par l'utilisateur.
     Les noms restent sous le compte penny (base + penny-data/decisions/personnes.md)."""
@@ -478,6 +516,10 @@ def cmd_docs(cfg: Config, args) -> None:
 def cmd_ask(cfg: Config, args) -> None:
     ans = Searcher(db.connect(cfg.db_path, readonly=True), _llm(cfg)).ask(args.question, args.root)
     print(ans.text)
+    if ans.facts:
+        print("\nCe que vous avez déclaré :")
+        for n, f in enumerate(ans.facts, 1):
+            print(f"  [F{n}] {f.text} (le {f.date()})")
     if ans.sources:
         print("\nSources :")
         for n, s in enumerate(ans.sources, 1):
@@ -618,6 +660,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--expliquer", action="store_true",
                    help="montrer les extraits trouvés, écartés, donnés au modèle (écran seulement)")
     p.set_defaults(func=cmd_ask)
+    p = sub.add_parser("retenir", help="retenir un fait que vous déclarez (prioritaire sur les documents)")
+    p.add_argument("fait", nargs="?", help="ex. « Mon club de basket est … »")
+    p.add_argument("--remplace", type=int, action="append", metavar="N", help="numéro du fait qu'il remplace")
+    p.add_argument("--liste", action="store_true", help="faits en vigueur et historique")
+    p.add_argument("--oublier", type=int, metavar="N", help="effacer le fait N (et ses versions antérieures)")
+    p.set_defaults(func=cmd_retenir)
     p = sub.add_parser("moi", help="qui vous êtes, qui sont vos proches (proposé puis confirmé)")
     p.add_argument("--nom", help="votre prénom et nom")
     p.add_argument("--alias", help="un autre de vos noms (nom de naissance…)")

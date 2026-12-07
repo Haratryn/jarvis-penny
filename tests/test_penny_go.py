@@ -337,3 +337,10 @@ def test_tous_les_dossiers_d_un_niveau_avec_exclusion_et_decision_unique(mac):
     decided = [l for l in log if "--decider" in l]
     assert len(decided) == 2, "[A] : appliqué au second dossier sans redemander"
     assert len([l for l in log if l.startswith("lancer scan")]) == 2
+
+
+def test_point_d_exclamation_retient_un_fait(mac):
+    (mac.etats / "etat.last").write_text(etat())
+    r, log = run(mac, "A TRIER", answers="! Mon club de basket est l'US Tulle\nQuel est mon club ?\n\n")
+    assert "lancer retenir Mon club de basket est l'US Tulle" in log
+    assert any(l.startswith("lancer ask Quel est mon club ?") for l in log)
