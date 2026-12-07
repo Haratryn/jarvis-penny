@@ -502,6 +502,22 @@ penny% penny diag                       # rapport anonymisé, le seul à transme
 Chaque réponse cite ses sources (`[1]`, `[2]`… avec le chemin OneDrive) et rappelle le périmètre :
 « N documents analysés sur M ». Une citation qui ne correspond à aucun extrait retrouvé est retirée.
 
+### 11.4 ter Formats lus et vitesse (08/12)
+
+D'après le `diag` du 08/12 (extraction : 15 s par PDF en moyenne, jusqu'à 7 min ; fiche : 28 s) :
+- **PDF avec une couche texte** : le texte est lu directement (pypdfium2, déjà installé avec
+  Docling), en moins d'une seconde. Docling n'est utilisé que si ce texte manque ou est illisible
+  (police mal encodée) : mise en page plus soignée (tableaux), mais bien plus lent. Testé sur un PDF
+  inventé ; gain réel à mesurer avec `penny diag` (ligne `extract`).
+- **Anciens formats** `.doc`, `.odt`, `.rtf` : convertis par `textutil`, intégré à macOS (rien à
+  installer) ; `.rst` lu comme du texte. Les fichiers de ces formats ignorés par une version
+  précédente sont repris automatiquement au passage suivant.
+- Restent ignorés : code et journaux (`.sh`, `.log`, `.js`, `.php`, `.css`…), vidéos, fichiers
+  graphiques. Conseil : mettre les dossiers de code ou de sauvegarde de site en *Inventaire seul*.
+- Un document refusé par le modèle de vecteurs (`/api/embed`, « /tokenize: EOF ») est repris
+  morceau par morceau ; un morceau toujours refusé reste trouvable par les mots (`diag` : « Passages
+  sans vecteur »).
+
 ### 11.4 bis Lire les scans et les photos (OCR)
 
 **Outil** : Apple Vision, l'OCR intégré à macOS, **local** (puce du Mac), via Docling (`ocrmac`).

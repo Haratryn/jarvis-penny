@@ -1,7 +1,11 @@
 """Extraction locale du texte des documents vers Markdown.
 
-- texte brut (.txt, .md, .csv) : lu directement ;
-- PDF, Word, PowerPoint, Excel, HTML : Docling, sans OCR (rapide) ;
+- texte brut (.txt, .md, .csv, .rst) : lu directement ;
+- PDF avec une couche texte : texte lu directement (pypdfium2, < 1 s) ; Docling seulement si ce
+  texte manque ou est illisible (mise en page plus soignée, mais 15 s par PDF en moyenne, mesuré
+  le 08/12) ;
+- Word, PowerPoint, Excel, HTML : Docling, sans OCR ;
+- anciens formats .doc, .odt, .rtf : textutil, intégré à macOS (rien à installer) ;
 - images et PDF sans texte : « en attente d'OCR » ; avec ocr=True, lus par Apple Vision
   (OCR local de macOS, via Docling et ocrmac) — les HEIC sont d'abord convertis par sips ;
 - une image où l'OCR trouve trop peu de texte est une photo : « sans texte » définitivement ;
@@ -16,13 +20,16 @@ import tempfile
 from pathlib import Path
 from typing import Protocol
 
-TEXT_EXT = {".txt", ".md", ".csv"}
+TEXT_EXT = {".txt", ".md", ".csv", ".rst"}
+CONVERT_EXT = {".doc", ".odt", ".rtf"}  # textutil (macOS)
 DOCLING_EXT = {".pdf", ".docx", ".pptx", ".xlsx", ".html", ".htm"}
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".heic", ".tif", ".tiff", ".webp", ".bmp"}
 MIN_TEXT_CHARS = 40
 MIN_OCR_IMAGE_CHARS = 80   # en dessous, une image est une photo (paysage, personnes…), pas un document
 DOCLING_IMAGE_EXT = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
 OCR_LANGS = ["fr-FR", "en-US"]
+SUPPORTED_EXT = TEXT_EXT | DOCLING_EXT | IMAGE_EXT | CONVERT_EXT
+MAX_GARBLED = 0.02  # part maximale de caractères de remplacement dans une couche texte acceptée
 
 
 class Unsupported(Exception):
@@ -74,6 +81,51 @@ def render_pdf_pages(path: Path, scale: float = 3.0, max_pages: int = 30) -> lis
         return [pdf[i].render(scale=scale).to_pil() for i in range(min(len(pdf), max_pages))]
     finally:
         pdf.close()
+
+
+def pdf_text_layer(path: Path) -> str:
+    """Texte déjà présent dans le PDF, page par page ; "" si le PDF ne s'ouvre pas."""
+    try:
+        import pypdfium2 as pdfium
+        pdf = pdfium.PdfDocument(str(path))
+    except Exception:
+        return ""
+    try:
+        pages = []
+        for i in range(len(pdf)):
+            textpage = pdf[i].get_textpage()
+            try:
+                pages.append(textpage.get_text_range().replace("\r\n", "\n").replace("\r", "\n").strip())
+            finally:
+                textpage.close()
+        return "\n\n".join(p for p in pages if p)
+    except Exception:
+        return ""
+    finally:
+        pdf.close()
+
+
+def usable_text_layer(text: str) -> bool:
+    """Assez de texte, et pas une police mal encodée (caractères de remplacement, « (cid:12) »)."""
+    if not meaningful(text):
+        return False
+    bad = text.count("\ufffd") + 4 * text.count("(cid:")
+    letters = sum(c.isalpha() for c in text)
+    return bad / max(len(text), 1) <= MAX_GARBLED and letters / max(len(text), 1) >= 0.3
+
+
+def textutil_text(path: Path) -> str:
+    """Anciens formats bureautiques par textutil, intégré à macOS."""
+    if sys.platform != "darwin":
+        raise Unsupported("conversion_mac_seulement")
+    try:
+        out = subprocess.run(["textutil", "-convert", "txt", "-stdout", str(path)], capture_output=True,
+                             text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Unsupported("conversion_impossible") from exc
+    if out.returncode != 0:
+        raise Unsupported("conversion_impossible")
+    return out.stdout
 
 
 class LocalExtractor:
@@ -176,6 +228,10 @@ class LocalExtractor:
             return text
         if ext in TEXT_EXT:
             text = path.read_text(encoding="utf-8", errors="replace")
+        elif ext in CONVERT_EXT:
+            text = textutil_text(path)
+        elif ext == ".pdf" and usable_text_layer(layer := pdf_text_layer(path)):
+            text = layer
         elif ext in DOCLING_EXT:
             text = self._docling().convert(str(path)).document.export_to_markdown()
         else:

@@ -18,7 +18,8 @@ import numpy as np
 
 from . import db
 from .decisions import IGNORE, Decisions, apply_scope
-from .extract import DOCLING_EXT, IMAGE_EXT, TEXT_EXT, Extractor, NoText, Unsupported  # noqa: F401
+from .extract import (DOCLING_EXT, IMAGE_EXT, SUPPORTED_EXT, TEXT_EXT, Extractor, NoText,  # noqa: F401
+                      Unsupported)
 from .llm import LLM, LLMRefused, LLMUnreachable
 from .onedrive import RemoteFile, Source
 
@@ -185,8 +186,12 @@ class Scanner:
                           AND NOT (p.state = 'error' AND p.attempts >= ?))
                       OR (? AND p.state = 'no_text' AND p.reason IN (
                           'image', 'sans_texte',
-                          'photo_sans_texte', 'ocr_sans_texte')))  -- OCR v1 : retentés une fois (page entière)
-               ORDER BY i.path""", (root, MAX_ATTEMPTS, int(self.ocr))).fetchall()
+                          'photo_sans_texte', 'ocr_sans_texte'))  -- OCR v1 : retentés une fois (page entière)
+                      -- format devenu lisible depuis (ex. .doc, .odt le 08/12) : repris
+                      OR (p.state = 'skipped' AND p.reason = 'format_non_pris_en_charge'
+                          AND i.ext IN (SELECT value FROM json_each(?))))
+               ORDER BY i.path""", (root, MAX_ATTEMPTS, int(self.ocr),
+                                    json.dumps(sorted(SUPPORTED_EXT)))).fetchall()
         if self.ocr and not self.images:  # images laissées « non lues », reprises plus tard
             rows = [r for r in rows if not (r["ext"] in IMAGE_EXT and r["state"] == "no_text")]
         return rows
@@ -218,7 +223,7 @@ class Scanner:
         """État final décidable sans ouvrir le fichier, ou None s'il faut l'analyser."""
         if row["ext"] in IMAGE_EXT and not (self.ocr and self.images):
             return "no_text", "image"
-        if row["ext"] not in TEXT_EXT | DOCLING_EXT | IMAGE_EXT:
+        if row["ext"] not in SUPPORTED_EXT:
             return "skipped", "format_non_pris_en_charge"
         if row["size"] > self.max_bytes:
             return "skipped", "trop_volumineux"
