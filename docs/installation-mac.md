@@ -604,6 +604,36 @@ Effet sur les réponses (règles de Penny, pas jugement du modèle) :
 Testé sur une famille inventée (trois cartes d'identité). À vérifier sur vos documents : un nom mal
 lu par l'OCR ou écrit autrement (nom de naissance) ne sera pas reconnu → `--alias`.
 
+### 11.5 quater Mise à jour automatique chaque nuit : `penny-auto`
+
+```
+$ penny-auto activer             # chaque nuit à 3 h 17 ; --heure 1 pour 1 h 17
+$ penny-auto lancer              # un passage tout de suite (le même que la nuit) : à faire une fois pour essayer
+$ penny-auto statut              # activée ? dernier résultat
+$ penny-auto journal             # fin du journal
+$ penny-auto desactiver          # retire la tâche et la règle sudo
+```
+Un passage : tous les dossiers ouverts à Penny, **nouveaux documents et documents modifiés
+seulement**, PDF scannés compris, images de côté. **Rien n'est décidé à votre place** : les dossiers
+« à décider » le restent et sont comptés dans le résumé. Notification macOS à la fin (nombres
+seuls) ; `penny-go` affiche le dernier résultat au démarrage et propose l'activation.
+
+Ce que `activer` installe (votre mot de passe administrateur, une fois) :
+- **une règle sudo limitée**, `/etc/sudoers.d/penny-auto` (vérifiée par `visudo`, `root:wheel 0440`) :
+  votre compte peut lancer **sans mot de passe**, sous `penny`, **uniquement** `penny scan …`,
+  `penny etat …` et `penny --version`. Ces commandes n'affichent aucun contenu (au plus des noms
+  de fichiers avec `--details`). `ask`, `docs`, `moi`… demandent toujours le mot de passe.
+  **Compromis** : un programme malveillant sous votre compte pourrait lancer une analyse ou lire
+  des compteurs sans mot de passe, pas lire la mémoire de Penny ;
+- **une tâche de nuit** dans votre session, `~/Library/LaunchAgents/local.penny.actualisation.plist`
+  (votre session parce que OneDrive ne rend ses dossiers lisibles qu'à vous, vérifié le 19/11).
+  Mac endormi à l'heure prévue : le passage a lieu au réveil. Capot fermé sur batterie : il attend.
+  Journal : `~/Library/Logs/penny/actualisation.log`.
+
+Testé sur simulation (règle, tâche, résumé, échecs, verrou). **À vérifier sur le Mac** : qu'une
+tâche lancée par launchd obtient bien l'accès à OneDrive (protection TCC) — `penny-auto lancer`
+depuis le Terminal le prouve pour le Terminal seulement ; regarder `penny-auto statut` le lendemain.
+
 ### 11.6 Critère de réussite de l'incrément 1
 
 | Test | Attendu |

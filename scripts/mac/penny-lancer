@@ -47,7 +47,11 @@ if [[ ${#wake_dirs[@]} -gt 0 ]]; then
   wake
 fi
 
-sudo -v || die "sudo refusé"
+# Mise à jour automatique (penny-auto) : une règle sudo permet certaines commandes sans mot de passe ;
+# sinon, le mot de passe est demandé une fois ici.
+if ! sudo -n -u "$SERVICE_USER" -H "$PENNY_BIN" --version > /dev/null 2>&1; then
+  sudo -v || die "sudo refusé"
+fi
 
 # Réveil périodique en arrière-plan ; la commande Penny reste au premier plan (questions de
 # « penny dossiers », Ctrl-C).

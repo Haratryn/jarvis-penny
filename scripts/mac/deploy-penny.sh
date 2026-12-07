@@ -110,7 +110,8 @@ chmod 755 /usr/local/bin/penny
 install -o root -g wheel -m 755 "$REL/scripts/mac/penny-lancer" /usr/local/bin/penny-lancer
 install -o root -g wheel -m 755 "$REL/scripts/mac/penny-acces" /usr/local/bin/penny-acces
 install -o root -g wheel -m 755 "$REL/scripts/mac/penny-go" /usr/local/bin/penny-go
-info "commandes : penny-go (assistant), penny-lancer, penny-acces (depuis votre compte) ; penny (sous penny)"
+install -o root -g wheel -m 755 "$REL/scripts/mac/penny-auto" /usr/local/bin/penny-auto
+info "commandes : penny-go (assistant), penny-auto, penny-lancer, penny-acces (depuis votre compte) ; penny (sous penny)"
 
 # Ménage : on garde les 3 dernières versions et les environnements qu'elles utilisent.
 current_rel="$(readlink "$BASE/current")"
