@@ -554,6 +554,20 @@ Le résumé final (sans aucun nom) est transmissible ; il figure aussi dans `pen
 Le seuil de similarité est à ajuster sur vos données : trop bas, des documents seulement voisins
 sont regroupés ; trop haut, des versions différentes du même document échappent.
 
+#### Comprendre une réponse « pas trouvé » : `--expliquer`
+
+```
+$ penny-lancer ask "<question>" --expliquer
+```
+Affiche, **pour votre écran**, les extraits trouvés par la recherche, les personnes reconnues dans
+chacun, et ceux écartés (document d'une autre personne pour une question en « mon / ma »). La
+dernière ligne, « Résumé transmissible », ne contient que des nombres : extraits trouvés, écartés,
+donnés au modèle, cités, réponse donnée ou non. C'est elle qu'on peut transmettre à Claude.
+
+Quand Penny ne conclut pas alors que des documents semblent liés, elle les liste quand même
+(« Documents qui en parlent peut-être »). Quand tous les documents trouvés concernent d'autres
+personnes, elle le dit au lieu de donner leur information comme la vôtre.
+
 ### 11.5 ter Qui est « moi » : `penny moi`
 
 **Constaté le 07/12** : à « date d'expiration de ma carte d'identité », Penny a trouvé les cartes de

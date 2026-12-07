@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -24,7 +24,9 @@ ANSWER_SYSTEM = (
     "Quand Penny les connaît, les personnes concernées sont indiquées pour chaque extrait ; « vous » "
     "désigne l'utilisateur. N'attribue jamais à l'utilisateur une information d'un document qui concerne "
     "une autre personne. Si les extraits utiles concernent plusieurs personnes, réponds séparément pour "
-    "chacune en la nommant, sans choisir entre elles."
+    "chacune en la nommant, sans choisir entre elles. Tu peux tirer une conclusion évidente des extraits "
+    "(par exemple, une licence ou une cotisation au nom de l'utilisateur indique son club) en disant sur "
+    "quoi elle repose."
 )
 NO_IDENTITY = ("Penny ne sait pas encore qui vous êtes : ces sources peuvent concerner un proche. "
                "Pour le lui indiquer : penny-lancer moi")
@@ -46,6 +48,9 @@ class Answer:
     text: str
     sources: list[Passage]
     perimeter: str
+    related: list[Passage] = field(default_factory=list)  # « je n'ai pas trouvé » : documents liés
+    trace: list[str] = field(default_factory=list)        # --expliquer : écran de l'utilisateur
+    counts: dict = field(default_factory=dict)            # --expliquer : nombres seuls (transmissibles)
 
 
 def fts_query(question: str) -> str:
@@ -132,13 +137,29 @@ class Searcher:
         # Règle (pas le modèle) : « ma / mon / mes » n'inclut pas les documents des autres personnes
         # déclarées. Les documents sans personne reconnue restent, signalés « titulaire non identifié ».
         set_aside: list[Person] = []
+        found_n = len(passages)
+        trace = []
+        for n, p in enumerate(passages, 1):
+            who_ = ", ".join(o.label() for o in owners[p.item_id]) or ("personne reconnue : aucune" if people else "")
+            mine = not (possessive and myself and owners[p.item_id] and myself not in owners[p.item_id])
+            trace.append(f"  {n}. {p.path}" + (f" — {who_}" if who_ else "")
+                         + ("" if mine else " — ÉCARTÉ (concerne une autre personne)"))
+        others_only: list[Passage] = []
         if possessive and myself:
             kept = [p for p in passages if not owners[p.item_id] or myself in owners[p.item_id]]
-            if kept and len(kept) < len(passages):
-                for p in passages:
-                    if p not in kept:
-                        set_aside += [o for o in owners[p.item_id] if o not in set_aside]
-                passages = kept
+            others_only = [p for p in passages if p not in kept]
+            for p in others_only:
+                set_aside += [o for o in owners[p.item_id] if o not in set_aside]
+            passages = kept
+        if not passages:  # tout concerne d'autres personnes : rien n'est donné au modèle comme « à vous »
+            text = NOT_FOUND + " Aucun document trouvé ne vous concerne."
+            notes = self._people_notes([], owners, people, myself, possessive, set_aside)
+            related = list({p.item_id: p for p in others_only}.values())[:3]
+            counts = {"extraits_trouves": found_n, "ecartes_autre_personne": len(others_only),
+                      "donnes_au_modele": 0, "cites": 0, "reponse": "non_trouvee",
+                      "question_possessive": int(possessive), "identite_declaree": 1,
+                      "personnes_declarees": len(people)}
+            return Answer(text + "\n" + "\n".join(notes), [], scope_text, related, trace, counts)
 
         def who(p: Passage) -> str:
             if not people:
@@ -167,13 +188,27 @@ class Searcher:
         notes = self._people_notes(sources, owners, people, myself, possessive, set_aside)
         if notes:
             text += "\n" + "\n".join(notes)
-        return Answer(text, sources, scope_text)
+        related = []
+        if NOT_FOUND in text:  # le modèle n'a pas conclu : montrer quand même où chercher
+            for p in passages:
+                if p.item_id not in {r.item_id for r in related}:
+                    related.append(p)
+            related = related[:3]
+        counts = {"extraits_trouves": found_n, "ecartes_autre_personne": len(others_only),
+                  "donnes_au_modele": len(passages), "cites": len(sources),
+                  "reponse": "non_trouvee" if NOT_FOUND in text else "donnee",
+                  "question_possessive": int(possessive), "identite_declaree": int(myself is not None),
+                  "personnes_declarees": len(people)}
+        return Answer(text, sources, scope_text, related, trace, counts)
 
     @staticmethod
     def _people_notes(sources: list[Passage], owners: dict[str, list[Person]], people: list[Person],
                       myself: Person | None, possessive: bool, set_aside: list[Person]) -> list[str]:
         """Avertissements ajoutés par règle, quel que soit le texte du modèle."""
         notes = []
+        if set_aside:  # dit même quand rien n'est trouvé : la réponse est peut-être chez un proche
+            notes.append("Documents écartés car ils concernent d'autres personnes : "
+                         + ", ".join(o.label() for o in set_aside) + ".")
         if not sources:
             return notes
         if possessive and not myself:
@@ -191,9 +226,6 @@ class Searcher:
             notes.append("Personnes concernées par les sources : " + " ; ".join(
                 f"[{n}] " + (", ".join(o.label() for o in owners[s.item_id]) or "non identifiée")
                 for n, s in enumerate(sources, 1)))
-        if set_aside:
-            notes.append("Documents écartés car ils concernent d'autres personnes : "
-                         + ", ".join(o.label() for o in set_aside) + ".")
         return notes
 
 

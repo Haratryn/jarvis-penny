@@ -482,7 +482,16 @@ def cmd_ask(cfg: Config, args) -> None:
         print("\nSources :")
         for n, s in enumerate(ans.sources, 1):
             print(f"  [{n}] {s.path}" + (f" ({s.doc_date})" if s.doc_date else ""))
+    if ans.related:
+        print("\nDocuments qui en parlent peut-être (à ouvrir pour vérifier) :")
+        for s in ans.related:
+            print(f"  - {s.path}" + (f" — {s.title}" if s.title else ""))
     print(f"\n{ans.perimeter}")
+    if args.expliquer:
+        print("\nExtraits trouvés par la recherche (écran seulement) :")
+        print("\n".join(ans.trace) or "  aucun")
+        print("\nRésumé transmissible (nombres seuls) : "
+              + " ; ".join(f"{k}={v}" for k, v in ans.counts.items()))
 
 
 def cmd_models_check(cfg: Config, args) -> None:
@@ -606,6 +615,8 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("ask", help="poser une question")
     p.add_argument("question")
     p.add_argument("--root", help="limiter à un dossier analysé")
+    p.add_argument("--expliquer", action="store_true",
+                   help="montrer les extraits trouvés, écartés, donnés au modèle (écran seulement)")
     p.set_defaults(func=cmd_ask)
     p = sub.add_parser("moi", help="qui vous êtes, qui sont vos proches (proposé puis confirmé)")
     p.add_argument("--nom", help="votre prénom et nom")

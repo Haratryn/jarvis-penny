@@ -35,6 +35,9 @@ FAMILY = {
        for i in range(5)},
     **{f"f-j{i}": (f"{ROOT}/Factures/j{i}.md", f"# Facture J{i}\n\nFacture de téléphone numéro {i}, adressée à Jean Dupont.\nMontant à régler sous trente jours.\n")
        for i in range(3)},
+    "c-club": (f"{ROOT}/Sport/licence.md",
+               "# Licence basket\n\nFédération de basket-ball. Licence saison 2026-2027 du club Les Aiglons "
+               "de Brive. Licencié : Léo Dupont, catégorie U16.\n"),
     "f-org": (f"{ROOT}/Factures/edf.md", "# Facture EDF\n\nEDF SA, Direction commerciale. Facture d'énergie du trimestre, montant à régler.\n"),
 }
 
@@ -175,3 +178,22 @@ def test_diag_ne_contient_aucun_nom(fam, monkeypatch, capsys):
     P.declare(fam.conn, "Jean Dupont")
     cli.main(["diag"])
     assert "Dupont" not in capsys.readouterr().out
+
+
+def test_club_de_mon_fils_ecarte_et_explique(fam, monkeypatch, capsys):
+    """« Quel est mon club de basket ? » : la seule licence est celle du fils. Penny ne la donne pas
+    comme la mienne, mais dit qu'elle l'a écartée et montre où chercher ; --expliquer le détaille."""
+    P.declare(fam.conn, "Jean Dupont")
+    P.declare(fam.conn, "Léo Dupont", "fils")
+    fam.llm.chat = lambda system, user: "Je n'ai pas trouvé la réponse dans les documents analysés."
+    ans = ask(fam, "Quel est mon club de basket ?")
+    assert "Léo Dupont (fils)" in ans.text and "écartés" in ans.text
+    assert ans.counts["ecartes_autre_personne"] >= 1 and ans.counts["reponse"] == "non_trouvee"
+    assert any("ÉCARTÉ" in line and "licence.md" in line for line in ans.trace)
+    assert not any("Dupont" in str(v) for v in ans.counts.values()), "résumé : nombres seuls"
+
+
+def test_pas_trouve_mais_documents_lies_montres(fam):
+    fam.llm.chat = lambda system, user: "Je n'ai pas trouvé la réponse dans les documents analysés."
+    ans = ask(fam, "Quel est le club de basket de Léo ?")
+    assert "licence.md" in {p.path.rsplit("/", 1)[-1] for p in ans.related}
