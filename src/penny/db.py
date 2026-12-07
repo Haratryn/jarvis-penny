@@ -86,7 +86,8 @@ def connect(path: Path, readonly: bool = False) -> sqlite3.Connection:
         if ("detail" in {r[1] for r in conn.execute("PRAGMA table_info(processing)")}
                 and "scope" in {r[1] for r in conn.execute("PRAGMA table_info(items)")}
                 and conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'people'").fetchone()
-                and conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'facts'").fetchone()):
+                and conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'facts'").fetchone()
+                and conn.execute("SELECT 1 FROM meta WHERE key = 'retry_embed_refused'").fetchone()):
             return conn
         conn.close()  # base d'une version antérieure : migration une fois, puis usage normal
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -110,6 +111,11 @@ def connect(path: Path, readonly: bool = False) -> sqlite3.Connection:
         # Décision effective du dossier : analyser | inventaire | ignorer | a_decider
         conn.execute("ALTER TABLE items ADD COLUMN scope TEXT NOT NULL DEFAULT 'a_decider'")
     conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
+    # Une fois : les documents refusés par le modèle de vecteurs avant la reprise morceau par morceau
+    # (08/12) ont droit à de nouveaux essais.
+    if not conn.execute("SELECT 1 FROM meta WHERE key = 'retry_embed_refused'").fetchone():
+        conn.execute("UPDATE processing SET attempts = 0 WHERE state = 'error' AND reason = 'LLMRefused'")
+        conn.execute("INSERT INTO meta(key, value) VALUES ('retry_embed_refused', '1')")
     conn.commit()
     return conn
 

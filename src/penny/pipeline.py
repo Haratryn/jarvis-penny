@@ -25,6 +25,9 @@ from .onedrive import RemoteFile, Source
 CHUNK_CHARS = 1200
 CHUNK_OVERLAP = 200
 CARD_INPUT_CHARS = 6000
+EMBED_BATCH = 16          # morceaux par appel à Ollama
+EMBED_FALLBACK_CHARS = 400
+NO_VECTOR = "aucun"       # chunks.model d'un passage sans vecteur (trouvable par les mots seulement)
 MAX_ATTEMPTS = 3
 
 CARD_SCHEMA = {
@@ -302,20 +305,47 @@ class Scanner:
              json.dumps(card.get("parties") or [], ensure_ascii=False), str(card.get("subject", ""))[:300],
              str(card.get("summary", ""))[:800], self.llm.model))
 
+    def _embed_robust(self, texts: list[str]) -> list[np.ndarray | None]:
+        """Vecteurs par lots ; si Ollama refuse un lot (constaté : « /tokenize: EOF » avec bge-m3),
+        chaque morceau est repris seul, puis raccourci ; un morceau toujours refusé reste sans vecteur
+        (retrouvable par les mots). Un refus ne fait plus échouer tout le document."""
+        out: list[np.ndarray | None] = []
+        for start in range(0, len(texts), EMBED_BATCH):
+            batch = texts[start:start + EMBED_BATCH]
+            try:
+                out += list(self.llm.embed(batch))
+                continue
+            except LLMRefused:
+                pass
+            for t in batch:
+                vec = None
+                for attempt in (t, t[:EMBED_FALLBACK_CHARS]):
+                    try:
+                        vec = self.llm.embed([attempt])[0]
+                        break
+                    except LLMRefused:
+                        continue
+                out.append(vec)
+        return out
+
     def _index(self, row: sqlite3.Row, text: str) -> None:
         card = self.conn.execute("SELECT title FROM cards WHERE item_id = ?", (row["id"],)).fetchone()
         header = f"Document : {row['path']}" + (f" — {card['title']}" if card and card["title"] else "")
         pieces = chunk_text(text)
         self.conn.commit()  # aucun verrou d'écriture pendant l'appel au modèle
-        vectors = self.llm.embed([f"{header}\n\n{p}" for p in pieces]) if pieces else np.zeros((0, 1))
+        vectors = self._embed_robust([f"{header}\n\n{p}" for p in pieces]) if pieces else []
         self.conn.execute("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE item_id = ?)",
                           (row["id"],))
         self.conn.execute("DELETE FROM chunks WHERE item_id = ?", (row["id"],))
+        dims = next((len(v) for v in vectors if v is not None), None)
+        if pieces and dims is None:
+            raise LLMRefused("aucun passage de ce document n'a pu être vectorisé")
         for ord_, (piece, vec) in enumerate(zip(pieces, vectors)):
+            model = self.llm.embed_model if vec is not None else NO_VECTOR
+            vec = vec if vec is not None else np.zeros(dims, dtype=np.float32)
             cur = self.conn.execute(
                 "INSERT INTO chunks(item_id, hash, ord, text, embedding, model) VALUES (?,?,?,?,?,?)",
-                (row["id"], row["hash"], ord_, piece, np.asarray(vec, dtype=np.float32).tobytes(),
-                 self.llm.embed_model))
+                (row["id"], row["hash"], ord_, piece, np.asarray(vec, dtype=np.float32).tobytes(), model))
             self.conn.execute("INSERT INTO chunks_fts(rowid, text) VALUES (?, ?)",
                               (cur.lastrowid, f"{row['path']}\n{piece}"))
 

@@ -95,6 +95,8 @@ def diag_text(conn: sqlite3.Connection, llm_model: str, embed_model: str) -> str
     out = [f"Penny {__version__} — {platform.system()} {platform.machine()}",
            f"Modèles : génération {llm_model}, vecteurs {embed_model}",
            f"Dossiers analysés : {conn.execute('SELECT COUNT(DISTINCT root) FROM items').fetchone()[0]}",
+           f"Passages sans vecteur (refusés par le modèle de vecteurs, trouvables par les mots) : "
+           f"{_count(conn, 'chunks', "WHERE model = 'aucun'")}",
            f"Déclarations de l'utilisateur : {_count(conn, 'people')} personne(s), "
            f"{_count(conn, 'facts', 'WHERE replaced_by IS NULL')} fait(s) en vigueur",
            "Fichiers par état :"]

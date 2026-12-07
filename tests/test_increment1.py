@@ -234,3 +234,39 @@ def test_avancement_detaille_sur_demande(env):
     text = out.getvalue()
     assert "analysé" in text and "Voitures/carte-grise-megane.md" in text
     assert "attestation, 2026-04-01" in text and "sans texte" in text
+
+
+def test_vecteurs_refuses_reprise_morceau_par_morceau(env):
+    """Constaté le 08/12 : Ollama/bge-m3 refuse parfois un lot (« /tokenize: EOF », HTTP 400) et tout
+    le document échouait. Désormais : reprise morceau par morceau, puis raccourci ; un morceau
+    toujours refusé reste sans vecteur mais trouvable par les mots."""
+    from penny.llm import LLMRefused
+    from penny.pipeline import NO_VECTOR
+    original = env.llm.embed
+
+    def picky(texts):
+        if len(texts) > 1 or any("Horizon" in t and len(t) > 400 for t in texts):
+            raise LLMRefused("Ollama a refusé la requête /api/embed (HTTP 400) : /tokenize: EOF")
+        return original(texts)
+
+    env.llm.embed = picky
+    rep = env.scanner.scan(ROOT)
+    assert rep.errors == 0 and rep.processed > 0
+    total = env.conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+    assert total > 0
+    without = env.conn.execute("SELECT COUNT(*) FROM chunks WHERE model = ?", (NO_VECTOR,)).fetchone()[0]
+    assert without < total
+
+
+def test_vecteurs_tous_refuses_document_en_erreur(env):
+    from penny.llm import LLMRefused
+
+    def refuse(texts):
+        raise LLMRefused("refus")
+
+    env.llm.embed = refuse
+    import pytest
+    with pytest.raises(LLMRefused):  # 3 refus de suite : le scan s'arrête (comportement existant)
+        env.scanner.scan(ROOT)
+    assert env.conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0] == 0
+    assert env.conn.execute("SELECT COUNT(*) FROM processing WHERE state = 'error'").fetchone()[0] >= 1
