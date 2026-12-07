@@ -133,6 +133,8 @@ def cmd_etat(cfg: Config, args) -> None:
     print(f"deja_non_pris_en_charge={done.get('skipped', 0)}")
     print(f"images_en_attente={done.get('images_en_attente', 0)}")
     print(f"erreurs={done.get('error', 0)}")
+    from .people import load as load_people, me
+    print(f"identite={1 if me(load_people(conn)) else 0}")
 
 
 def _llm(cfg: Config) -> Ollama:
@@ -267,6 +269,90 @@ def _review(conn, decisions, root: str, parent: str, export, revoir: bool) -> No
         if c in CHOICES:
             decisions.set(parent, CHOICES[c], files_only=True)
             export()
+
+
+def cmd_moi(cfg: Config, args) -> None:
+    """Qui est « moi », qui sont les proches : proposé d'après les fiches, confirmé par l'utilisateur.
+    Les noms restent sous le compte penny (base + penny-data/decisions/personnes.md)."""
+    from . import people as P
+    conn = db.connect(cfg.db_path)
+    export_path = cfg.data_dir / "decisions" / "personnes.md"
+
+    def done() -> None:
+        P.export_markdown(conn, export_path)
+
+    try:
+        if args.oublier:
+            n = P.forget(conn, args.oublier)
+            print("Oublié." if n else "Personne de ce nom n'est déclarée.")
+            return done()
+        if args.nom:
+            p = P.declare(conn, args.nom, "moi")
+            print(f"Enregistré : {p.label()}.")
+            return done()
+        if args.proche:
+            p = P.declare(conn, args.proche, args.lien or "proche")
+            print(f"Enregistré : {p.label()}.")
+            return done()
+        if args.alias:
+            myself = P.me(P.load(conn))
+            if not myself:
+                sys.exit("Déclarez-vous d'abord : penny moi")
+            P.add_alias(conn, myself, args.alias)
+            print(f"Ajouté : {args.alias} désigne aussi vous.")
+            return done()
+        people = P.load(conn)
+        if args.liste:
+            print("\n".join(f"  {p.label()}" + (f" — aussi : {', '.join(p.aliases)}" if p.aliases else "")
+                            for p in people) or "  Aucune personne déclarée.")
+            return
+        _moi_interactive(conn, P)
+        done()
+    except ValueError as exc:
+        sys.exit(f"Refusé : {exc}.")
+    finally:
+        conn.close()
+
+
+def _moi_interactive(conn, P) -> None:
+    def ask(prompt: str) -> str:
+        try:
+            return input(prompt).strip()
+        except EOFError:
+            return ""
+
+    myself = P.me(P.load(conn))
+    cands = P.candidates(conn)
+    if myself:
+        print(f"Vous êtes enregistré comme : {myself.name}.")
+    else:
+        if cands:
+            print("Personnes les plus citées dans vos documents (une fois par document) :")
+            for n, (name, count) in enumerate(cands, 1):
+                print(f"  {n}) {name} — {count} document(s)")
+            print("Penny propose la première ; un proche peut avoir plus de documents que vous.")
+        answer = ask("Qui êtes-vous ? [Entrée = 1, un numéro, ou votre prénom et nom] : " if cands
+                     else "Votre prénom et nom : ")
+        if not answer and cands:
+            answer = "1"
+        if answer.isdigit() and cands and 1 <= int(answer) <= len(cands):
+            answer = cands[int(answer) - 1][0]
+        if not answer:
+            print("Rien n'a été enregistré.")
+            return
+        myself = P.declare(conn, answer, "moi")
+        print(f"Enregistré : {myself.label()}.")
+        cands = P.candidates(conn)
+    if not cands:
+        return
+    print("\nProches (conjoint, enfants…) : leurs documents ne vous seront plus attribués.")
+    for name, count in cands:
+        link = ask(f"  {name} ({count} doc.) — lien [conjoint, fils, mère… ; Entrée = pas un proche ; q = fin] : ")
+        if link.lower() == "q":
+            break
+        if link:
+            print(f"  Enregistré : {P.declare(conn, name, link).label()}.")
+    print("Autres proches à tout moment : penny moi --proche \"Prénom Nom\" --lien fils")
 
 
 def cmd_dossiers(cfg: Config, args) -> None:
@@ -511,6 +597,14 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("question")
     p.add_argument("--root", help="limiter à un dossier analysé")
     p.set_defaults(func=cmd_ask)
+    p = sub.add_parser("moi", help="qui vous êtes, qui sont vos proches (proposé puis confirmé)")
+    p.add_argument("--nom", help="votre prénom et nom")
+    p.add_argument("--alias", help="un autre de vos noms (nom de naissance…)")
+    p.add_argument("--proche", help="prénom et nom d'un proche")
+    p.add_argument("--lien", help="avec --proche : conjoint, fils, fille, mère…")
+    p.add_argument("--oublier", metavar="NOM", help="retirer une personne déclarée")
+    p.add_argument("--liste", action="store_true", help="personnes déclarées")
+    p.set_defaults(func=cmd_moi)
     mo = sub.add_parser("models", help="modèles locaux (Ollama)")
     mo_sub = mo.add_subparsers(dest="action", required=True)
     mo_sub.add_parser("check", help="tester les modèles avec un texte inventé").set_defaults(func=cmd_models_check)

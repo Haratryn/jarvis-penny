@@ -47,7 +47,7 @@ fi''',
 
 def etat(**kw):
     base = dict(acces="ok", fichiers=10, nouveaux=0, a_decider=0, analyser=10, inventaire=0, ignorer=0,
-                a_traiter=0, a_traiter_ocr=0, a_traiter_images=0, illisibles=0)
+                a_traiter=0, a_traiter_ocr=0, a_traiter_images=0, illisibles=0, identite=1)
     base.update(kw)
     return "Réveil de OneDrive…\n" + "\n".join(f"{k}={v}" for k, v in base.items()) + "\n"
 
@@ -97,14 +97,14 @@ def test_parcours_complet_ne_fait_que_ce_qui_manque(mac):
     target = str(mac.od / "Administratif")
     (mac.etats / "etat.1").write_text(etat(a_decider=5, analyser=5))
     (mac.etats / "etat.last").write_text(etat(a_traiter=3, a_traiter_ocr=2))
-    # revue : Entrée (oui) ; analyse : Entrée (oui) ; noms : Entrée (non) ; une question ; fin
-    r, log = run(mac, "Administratif", answers="\n\n\nOù est mon avis d'impôt ?\n\n")
+    # revue : r ; analyse : Entrée (oui) ; noms : Entrée (non) ; une question ; fin
+    r, log = run(mac, "Administratif", answers="r\n\n\nOù est mon avis d'impôt ?\n\n")
     assert r.returncode == 0, r.stdout + r.stderr
     assert "Penny à jour" in r.stdout
     assert not any(l.startswith("sudo ./scripts") for l in log), "déjà à jour : pas de déploiement"
     assert not any("osascript" in l for l in log)
     assert f"acces ajouter {target} --discret" in log
-    assert f"lancer dossiers {target}" in log
+    assert f"lancer dossiers {target}" in log, "r : revue sous-dossier par sous-dossier"
     assert f"lancer scan {target} --ocr" in log, "OCR toujours, sans les noms par défaut"
     assert f"lancer status {target}" in log
     assert f"lancer ask Où est mon avis d'impôt ? --root {target}" in log
@@ -296,3 +296,26 @@ def test_ask_sur_tous_les_dossiers(mac):
     (mac.etats / "etat.last").write_text(etat())
     r, log = run(mac, "--tous", answers="Où est le contrat ?\n\n")
     assert "lancer ask Où est le contrat ?" in log
+
+
+def test_toute_la_sous_arborescence_par_defaut(mac):
+    (mac.etats / "etat.1").write_text(etat(a_decider=40, analyser=0))
+    (mac.etats / "etat.last").write_text(etat(a_traiter=40))
+    r, log = run(mac, "A TRIER", answers="\n\n\n\n")
+    assert f"lancer dossiers {mac.od / 'A TRIER'} --decider  analyser" in log
+    assert "toute la sous-arborescence sera analysée" in r.stdout
+    assert f"lancer scan {mac.od / 'A TRIER'} --ocr" in log
+
+
+def test_plus_tard_ne_decide_rien(mac):
+    (mac.etats / "etat.last").write_text(etat(a_decider=40, analyser=0))
+    r, log = run(mac, "A TRIER", answers="p\n\n")
+    assert not any(l.startswith("lancer dossiers") for l in log)
+
+
+def test_identite_proposee_avant_les_questions(mac):
+    (mac.etats / "etat.last").write_text(etat(identite=0))
+    r, log = run(mac, "A TRIER", answers="\n\n")
+    assert "lancer moi" in log
+    r, log = run(mac, "A TRIER", answers="n\n\n")
+    assert log.count("lancer moi") == 1, "refusé : rien de plus"

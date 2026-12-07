@@ -222,7 +222,7 @@ ok "Penny peut lire $( (( ${#dossiers[@]} > 1 )) && echo "ces ${#dossiers[@]} do
 # État d'un dossier (inventaire : noms, tailles, dates ; rien n'est lu). Variables E_<clé> :
 # pas de tableau associatif, le bash de macOS (3.2) ne les connaît pas.
 # Renvoie 1 si le dossier est à sauter (illisible, inventaire abandonné) : les autres continuent.
-STATE_KEYS="acces fichiers nouveaux a_decider analyser inventaire ignorer a_traiter a_traiter_ocr a_traiter_images illisibles deja_analyses deja_sans_texte deja_non_pris_en_charge images_en_attente erreurs"
+STATE_KEYS="acces fichiers nouveaux a_decider analyser inventaire ignorer a_traiter a_traiter_ocr a_traiter_images illisibles deja_analyses deja_sans_texte deja_non_pris_en_charge images_en_attente erreurs identite"
 read_state() {
   local dossier="$1" out code=0 k v
   for k in $STATE_KEYS; do printf -v "E_$k" '%s' ""; done
@@ -271,11 +271,17 @@ for d in "${dossiers[@]}"; do
   show_state
   if [[ "$E_a_decider" -gt 0 ]]; then
     warn "$E_a_decider fichiers sont dans des sous-dossiers pas encore décidés (rien n'y est lu)"
-    info "Pour chaque sous-dossier : [Entrée] analyser, [i] inventaire seul, [x] ignorer, [p] plus tard."
-    if confirm "Les passer en revue maintenant ?" o; then
-      "$LANCER" dossiers "$d" || true
-      read_state "$d" || continue
-    fi
+    info "[T] tout analyser : toute la sous-arborescence (les dossiers déjà mis en ignoré ou en"
+    info "    inventaire seul le restent) ;"
+    info "[r] revoir sous-dossier par sous-dossier ; [p] plus tard."
+    read -r -p "  → choix [T] : " ans || ans=""
+    case "$ans" in
+      r|R) "$LANCER" dossiers "$d" || true ;;
+      p|P) ;;
+      *) "$LANCER" dossiers "$d" --decider "" analyser > /dev/null || warn "décision non enregistrée"
+         ok "toute la sous-arborescence sera analysée" ;;
+    esac
+    read_state "$d" || continue
   fi
   if (( E_a_traiter + E_a_traiter_ocr + ${E_a_traiter_images:-0} > 0 )); then
     work_dirs+=("$d"); work_todo+=("$E_a_traiter"); work_ocr+=("$E_a_traiter_ocr")
@@ -332,6 +338,13 @@ if (( ${#dossiers[@]} == 1 )); then
   "$LANCER" status "${dossiers[0]}" || true
 else
   "$LANCER" status || true
+fi
+
+if [[ "${E_identite:-1}" == 0 ]]; then
+  echo
+  warn "Penny ne sait pas encore qui vous êtes : « ma carte », « mon contrat » peuvent désigner le"
+  info "document d'un proche. Elle vous propose un nom d'après vos documents, vous confirmez."
+  confirm "Le faire maintenant (une minute) ?" o && { "$LANCER" moi || true; }
 fi
 
 echo

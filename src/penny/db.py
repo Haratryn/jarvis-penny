@@ -84,7 +84,8 @@ def connect(path: Path, readonly: bool = False) -> sqlite3.Connection:
         conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=BUSY_TIMEOUT_S)
         conn.row_factory = sqlite3.Row
         if ("detail" in {r[1] for r in conn.execute("PRAGMA table_info(processing)")}
-                and "scope" in {r[1] for r in conn.execute("PRAGMA table_info(items)")}):
+                and "scope" in {r[1] for r in conn.execute("PRAGMA table_info(items)")}
+                and conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'people'").fetchone()):
             return conn
         conn.close()  # base d'une version antérieure : migration une fois, puis usage normal
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -95,6 +96,8 @@ def connect(path: Path, readonly: bool = False) -> sqlite3.Connection:
     conn.executescript(SCHEMA)
     from .decisions import SCHEMA as DECISIONS_SCHEMA
     conn.executescript(DECISIONS_SCHEMA)
+    from .people import SCHEMA as PEOPLE_SCHEMA
+    conn.executescript(PEOPLE_SCHEMA)
     # Migrations légères (colonnes ajoutées après la première version)
     cols = {r[1] for r in conn.execute("PRAGMA table_info(processing)")}
     if "detail" not in cols:

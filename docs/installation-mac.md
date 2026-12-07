@@ -298,9 +298,9 @@ Il vérifie et fait, dans l'ordre, **ce qui manque seulement**, en demandant ava
 | 2. Modèles | propose de quitter l'Ollama de votre compte ; relance celui de Penny s'il ne répond pas | 10, 11.3 bis |
 | 3. Dossiers | menu des dossiers déjà ouverts à Penny (`t` = tous, choix par défaut s'il y en a plusieurs), ou navigation dans le OneDrive. Un dossier comprend toujours toute sa sous-arborescence | — |
 | 4. Accès | `penny-acces ajouter … --discret` (ne dit rien si c'est déjà bon) | 11.3 |
-| 5. Décisions | si des dossiers ne sont pas décidés : revue `penny dossiers` | 11.3 ter |
+| 5. Décisions | si des sous-dossiers ne sont pas décidés : **[T] toute la sous-arborescence** (par défaut ; les dossiers déjà ignorés ou en inventaire seul le restent), [r] revue sous-dossier par sous-dossier, [p] plus tard | 11.3 ter |
 | 6. Analyse | une seule série de questions pour tous les dossiers, puis analyse de chacun avec du travail, l'un après l'autre (un dossier illisible est sauté) ; nombre de documents, durée estimée ; images (photos) laissées de côté sauf demande ; documents à texte d'abord, puis scans, puis images ; tout, ou un premier lot de 50 ; noms des fichiers à l'écran si vous le voulez | 11.4, 11.4 bis |
-| 7. Questions | état du dossier, puis questions à Penny jusqu'à une ligne vide | 11.5 |
+| 7. Questions | état du dossier ; si Penny ne sait pas qui vous êtes, propose `penny moi` ; puis questions jusqu'à une ligne vide | 11.5, 11.5 ter |
 
 `Ctrl-C` à tout moment : relancer `penny-go` reprend là où on en était. Les sections suivantes
 décrivent chaque étape à la main (dépannage, options). Testé sur simulation (bash 5) ; écrit pour
@@ -553,6 +553,42 @@ Pour chaque groupe : la preuve, la place occupée en trop, et les fichiers (date
 Le résumé final (sans aucun nom) est transmissible ; il figure aussi dans `penny diag`.
 Le seuil de similarité est à ajuster sur vos données : trop bas, des documents seulement voisins
 sont regroupés ; trop haut, des versions différentes du même document échappent.
+
+### 11.5 ter Qui est « moi » : `penny moi`
+
+**Constaté le 07/12** : à « date d'expiration de ma carte d'identité », Penny a trouvé les cartes de
+plusieurs membres de la famille et donné une date sans dire à qui elle appartenait. Elle ne savait
+pas qui est « moi ».
+
+```
+$ penny-lancer moi
+```
+Penny liste les personnes les plus citées dans vos documents (une fois par document ; les organismes
+sont écartés) et propose la première ; **vous confirmez** (Entrée), choisissez un autre numéro, ou
+tapez votre nom. Un proche peut être plus cité que vous : c'est pour cela qu'elle demande. Elle
+propose ensuite les autres noms un par un : indiquez le lien (conjoint, fils…) ou Entrée si ce n'est
+pas un proche. Les noms restent sous le compte `penny` (base + `penny-data/decisions/personnes.md`) ;
+`penny diag` n'en contient aucun.
+
+Autres usages :
+```
+$ penny-lancer moi --liste
+$ penny-lancer moi --proche "Prénom Nom" --lien fille
+$ penny-lancer moi --alias "Prénom Nom-de-naissance"
+$ penny-lancer moi --oublier "Prénom Nom"
+```
+
+Effet sur les réponses (règles de Penny, pas jugement du modèle) :
+- un document est rattaché à une personne quand son **prénom et son nom** figurent dans la fiche ou
+  le texte (« Marie Dupont » ne se confond pas avec « Jean Dupont ») ;
+- question en « ma / mon / mes / je » : les documents des **autres** personnes déclarées sont écartés
+  (et la réponse le dit) ; un document sans personne reconnue reste, signalé « titulaire non
+  identifié » ;
+- sources concernant plusieurs personnes : la réponse les nomme, source par source ;
+- tant que vous n'êtes pas déclaré, une question en « ma / mon » le rappelle.
+
+Testé sur une famille inventée (trois cartes d'identité). À vérifier sur vos documents : un nom mal
+lu par l'OCR ou écrit autrement (nom de naissance) ne sera pas reconnu → `--alias`.
 
 ### 11.6 Critère de réussite de l'incrément 1
 
