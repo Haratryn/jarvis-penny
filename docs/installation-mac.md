@@ -296,9 +296,9 @@ Il vérifie et fait, dans l'ordre, **ce qui manque seulement**, en demandant ava
 |---|---|---|
 | 1. Version | récupère la nouvelle version (`git pull`) et la déploie si besoin | 11.2 |
 | 2. Modèles | propose de quitter l'Ollama de votre compte ; relance celui de Penny s'il ne répond pas | 10, 11.3 bis |
-| 3. Dossiers | menu des dossiers déjà ouverts à Penny (`t` = tous, choix par défaut s'il y en a plusieurs), ou navigation dans le OneDrive. Un dossier comprend toujours toute sa sous-arborescence | — |
+| 3. Dossiers | menu des dossiers déjà ouverts à Penny (`t` = tous, choix par défaut s'il y en a plusieurs), ou navigation dans le OneDrive ; **`*` = tous les dossiers du niveau affiché** (y compris à la racine du OneDrive), avec des numéros à exclure (papiers sensibles). Un dossier comprend toujours toute sa sous-arborescence | — |
 | 4. Accès | `penny-acces ajouter … --discret` (ne dit rien si c'est déjà bon) | 11.3 |
-| 5. Décisions | si des sous-dossiers ne sont pas décidés : **[T] toute la sous-arborescence** (par défaut ; les dossiers déjà ignorés ou en inventaire seul le restent), [r] revue sous-dossier par sous-dossier, [p] plus tard | 11.3 ter |
+| 5. Décisions | si des sous-dossiers ne sont pas décidés : **[T] toute la sous-arborescence** (par défaut ; les dossiers déjà ignorés ou en inventaire seul le restent), [r] revue sous-dossier par sous-dossier, [p] plus tard ; avec plusieurs dossiers, **[A] = tout analyser pour tous** sans redemander | 11.3 ter |
 | 6. Analyse | une seule série de questions pour tous les dossiers, puis analyse de chacun avec du travail, l'un après l'autre (un dossier illisible est sauté) ; nombre de documents, durée estimée ; images (photos) laissées de côté sauf demande ; documents à texte d'abord, puis scans, puis images ; tout, ou un premier lot de 50 ; noms des fichiers à l'écran si vous le voulez | 11.4, 11.4 bis |
 | 7. Questions | état du dossier ; si Penny ne sait pas qui vous êtes, propose `penny moi` ; puis questions jusqu'à une ligne vide | 11.5, 11.5 ter |
 

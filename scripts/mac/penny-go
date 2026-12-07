@@ -158,9 +158,20 @@ browse() {  # navigation dans le OneDrive (sur votre écran) ; renvoie le dossie
       printf '    %2d) %s\n' $((i + 1)) "$(basename "${subs[$i]}")" >&2
     done
     local here=""; [[ "$cur" != "${roots[0]}" ]] && here=", [Entrée] choisir ce dossier, [r] remonter"
+    [[ ${#subs[@]} -gt 0 ]] && here="$here, [*] tous ces dossiers"
     read -r -p "  → numéro pour entrer dans un dossier$here, [q] quitter : " choice || choice=q
     case "$choice" in
       q) return 0 ;;
+      "*")
+        [[ ${#subs[@]} -gt 0 ]] || continue
+        echo "  Penny pourra lire ces ${#subs[@]} dossiers et tout leur contenu (elle ne lira que ce que" >&2
+        echo "  vous déciderez ensuite d'analyser). Papiers à garder hors de sa portée ?" >&2
+        local excl
+        read -r -p "  → numéros à exclure (ex. 3 12), Entrée = aucun : " excl || excl=""
+        for ((i = 0; i < ${#subs[@]}; i++)); do
+          [[ " $excl " == *" $((i + 1)) "* ]] || echo "${subs[$i]}"
+        done
+        return 0 ;;
       r) [[ "$cur" != "${roots[0]}" ]] && cur="$(dirname "$cur")" ;;
       "") [[ "$cur" != "${roots[0]}" ]] && { echo "$cur"; return; } ;;
       *[!0-9]*) ;;
@@ -204,9 +215,8 @@ else
   elif [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#known[@]} )); then
     dossiers=("${known[$((choice - 1))]}")
   elif [[ "$choice" =~ ^[0-9]+$ ]] && (( choice == ${#known[@]} + 1 )); then
-    d="$(browse)"
-    [[ -n "$d" ]] || exit 0
-    dossiers=("$d")
+    while IFS= read -r d; do [[ -n "$d" ]] && dossiers+=("$d"); done < <(browse)
+    [[ ${#dossiers[@]} -gt 0 ]] || exit 0
   else
     die "choix invalide"
   fi
@@ -274,7 +284,13 @@ for d in "${dossiers[@]}"; do
     info "[T] tout analyser : toute la sous-arborescence (les dossiers déjà mis en ignoré ou en"
     info "    inventaire seul le restent) ;"
     info "[r] revoir sous-dossier par sous-dossier ; [p] plus tard."
-    read -r -p "  → choix [T] : " ans || ans=""
+    if [[ -n "${DECIDE_ALL:-}" ]]; then
+      ans="$DECIDE_ALL"; info "→ $ans (choix fait pour tous les dossiers)"
+    else
+      (( ${#dossiers[@]} > 1 )) && info "[A] tout analyser, pour ce dossier et tous les suivants sans redemander."
+      read -r -p "  → choix [T] : " ans || ans=""
+      case "$ans" in a|A) DECIDE_ALL=T; ans=T ;; esac
+    fi
     case "$ans" in
       r|R) "$LANCER" dossiers "$d" || true ;;
       p|P) ;;

@@ -319,3 +319,21 @@ def test_identite_proposee_avant_les_questions(mac):
     assert "lancer moi" in log
     r, log = run(mac, "A TRIER", answers="n\n\n")
     assert log.count("lancer moi") == 1, "refusé : rien de plus"
+
+
+def test_tous_les_dossiers_d_un_niveau_avec_exclusion_et_decision_unique(mac):
+    """Racine du OneDrive : [*] ouvre tous les dossiers du niveau (sauf ceux exclus) ; [A] décide
+    « tout analyser » une fois pour tous ; puis tout est analysé à la suite."""
+    (mac.od / "Papiers").mkdir()
+    (mac.etats / "etat.1").write_text(etat(a_decider=10, analyser=0))   # A TRIER
+    (mac.etats / "etat.2").write_text(etat(a_traiter=5))                # A TRIER, après décision
+    (mac.etats / "etat.3").write_text(etat(a_decider=7, analyser=0))    # Administratif
+    (mac.etats / "etat.last").write_text(etat(a_traiter=5))
+    # menu : 1 = autre dossier (aucun ouvert) ; * ; exclure 3 (Papiers) ; A ; analyse ; noms non ; fin
+    r, log = run(mac, answers="1\n*\n3\nA\n\n\n\n")
+    assert r.returncode == 0, r.stdout + r.stderr
+    opened = [l for l in log if l.startswith("acces ajouter")]
+    assert len(opened) == 2 and not any("Papiers" in l for l in opened)
+    decided = [l for l in log if "--decider" in l]
+    assert len(decided) == 2, "[A] : appliqué au second dossier sans redemander"
+    assert len([l for l in log if l.startswith("lancer scan")]) == 2
