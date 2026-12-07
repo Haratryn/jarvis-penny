@@ -177,3 +177,28 @@ def test_docs_par_extension(cli_env, capsys):
     assert "5 fichiers." in out and ".txt" not in out
     cli.main(["docs"])
     assert "Par extension : .md 5" in capsys.readouterr().out
+
+
+def test_ask_expliquer_et_moi(cli_env, capsys):
+    """Parcours réel de la ligne de commande : moi, puis ask --expliquer (base en lecture seule)."""
+    cli.main(["dossiers", ROOT, "--decider", "", "analyser"])
+    cli.main(["scan", ROOT])
+    cli.main(["ask", "Quel est mon contrat d'assurance ?", "--expliquer"])
+    out = capsys.readouterr().out
+    assert "Résumé transmissible" in out and "identite_declaree=0" in out
+    cli.main(["moi", "--nom", "Jean Fictif"])
+    cli.main(["ask", "Quel est mon contrat d'assurance ?", "--expliquer"])
+    out = capsys.readouterr().out
+    assert "identite_declaree=1" in out
+
+
+def test_ask_sur_base_anterieure_sans_table_personnes(cli_env, capsys):
+    cli.main(["dossiers", ROOT, "--decider", "", "analyser"])
+    cli.main(["scan", ROOT])
+    import sqlite3
+    conn = sqlite3.connect(cli_env / "data" / "penny.sqlite")
+    conn.execute("DROP TABLE people")
+    conn.commit()
+    conn.close()
+    cli.main(["ask", "Quel est mon contrat ?", "--expliquer"])
+    assert "Résumé transmissible" in capsys.readouterr().out
