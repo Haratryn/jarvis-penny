@@ -567,7 +567,7 @@ Penny liste les personnes les plus citées dans vos documents (une fois par docu
 sont écartés) et propose la première ; **vous confirmez** (Entrée), choisissez un autre numéro, ou
 tapez votre nom. Un proche peut être plus cité que vous : c'est pour cela qu'elle demande. Elle
 propose ensuite les autres noms un par un : indiquez le lien (conjoint, fils…) ou Entrée si ce n'est
-pas un proche. Les noms restent sous le compte `penny` (base + `penny-data/decisions/personnes.md`) ;
+pas un proche ; « v » montre les documents qui citent un nom inconnu. Les noms restent sous le compte `penny` (base + `penny-data/decisions/personnes.md`) ;
 `penny diag` n'en contient aucun.
 
 Autres usages :

@@ -156,6 +156,20 @@ def candidates(conn: sqlite3.Connection, limit: int = 8) -> list[tuple[str, int]
             if k not in known][:limit]
 
 
+def documents_citing(conn: sqlite3.Connection, name: str, limit: int = 5) -> list[tuple[str, str]]:
+    """(chemin, titre) des documents dont la fiche cite cette personne : pour l'écran de l'utilisateur."""
+    key = name_tokens(name)
+    out = []
+    for path, title, parties in conn.execute(
+            "SELECT i.path, c.title, c.parties FROM cards c JOIN items i ON i.id = c.item_id "
+            "WHERE i.gone = 0 ORDER BY c.doc_date DESC"):
+        if any(name_tokens(str(p)) == key for p in json.loads(parties or "[]")):
+            out.append((path, title or ""))
+            if len(out) >= limit:
+                break
+    return out
+
+
 def document_people(conn: sqlite3.Connection, item_id: str, people: list[Person]) -> list[Person]:
     """Personnes déclarées dont le nom complet figure dans la fiche ou le texte du document."""
     if not people:

@@ -346,12 +346,22 @@ def _moi_interactive(conn, P) -> None:
     if not cands:
         return
     print("\nProches (conjoint, enfants…) : leurs documents ne vous seront plus attribués.")
+    print("Vous ne savez pas qui c'est ? « v » montre les documents qui le citent ; Entrée le laisse de côté")
+    print("(rien n'est enregistré, ses documents restent « titulaire non identifié »).")
+    stop = False
     for name, count in cands:
-        link = ask(f"  {name} ({count} doc.) — lien [conjoint, fils, mère… ; Entrée = pas un proche ; q = fin] : ")
+        while True:
+            link = ask(f"  {name} ({count} doc.) — lien [conjoint, fils… ; v = voir ; Entrée = passer ; q = fin] : ")
+            if link.lower() != "v":
+                break
+            for path, title in P.documents_citing(conn, name):
+                print(f"      {path}" + (f" — {title}" if title else ""))
         if link.lower() == "q":
-            break
-        if link:
+            stop = True
+        elif link:
             print(f"  Enregistré : {P.declare(conn, name, link).label()}.")
+        if stop:
+            break
     print("Autres proches à tout moment : penny moi --proche \"Prénom Nom\" --lien fils")
 
 

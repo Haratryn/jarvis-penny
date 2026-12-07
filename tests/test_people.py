@@ -154,11 +154,12 @@ def _cli_env(fam, monkeypatch):
 def test_cli_moi_propose_confirme_et_proches(fam, monkeypatch, capsys):
     _cli_env(fam, monkeypatch)
     # Penny propose Marie en premier ; l'utilisateur choisit 2 (Jean), puis Marie = conjointe, Léo = fils
-    answers = iter(["2", "conjointe", "fils"])
+    answers = iter(["2", "v", "conjointe", "fils"])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers, ""))
     cli.main(["moi"])
     out = capsys.readouterr().out
     assert "1) Marie Dupont" in out and "Enregistré : vous (Jean Dupont)" in out
+    assert "Factures/m0.md" in out, "« v » montre les documents qui citent la personne"
     people = {p.name: p.relation for p in P.load(db.connect(fam.tmp / "data" / "penny.sqlite"))}
     assert people == {"Jean Dupont": "moi", "Marie Dupont": "conjointe", "Léo Dupont": "fils"}
     journal = (fam.tmp / "data" / "decisions" / "personnes.md").read_text()
