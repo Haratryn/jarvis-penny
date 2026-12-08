@@ -6,6 +6,8 @@
 #   penny-auto statut                activée ? prochaine heure, dernier résultat
 #   penny-auto journal               fin du journal des passages
 #   penny-auto lancer                un passage maintenant (c'est ce que lance la tâche de nuit)
+#   penny-auto autoriser             un passage par l'appli de la tâche de nuit, pour que macOS
+#                                    demande l'accès à OneDrive (une fois)
 #
 # Un passage : tous les dossiers ouverts à Penny (penny-acces voir), nouveaux documents et
 # documents modifiés seulement, PDF scannés compris, images laissées de côté. Il ne décide RIEN à
@@ -14,6 +16,11 @@
 #
 # Pourquoi dans votre session et pas sous penny par launchd : OneDrive ne rend ses dossiers lisibles
 # qu'au propriétaire (vérifié le 19/11) ; penny-lancer les « réveille » depuis votre compte.
+#
+# Pourquoi une petite appli : macOS (TCC) refuse l'accès aux dossiers OneDrive à un script lancé par
+# launchd (constaté le 08/12 : « aucun dossier ouvert »). L'accès est accordé par appli ; la tâche de
+# nuit lance donc l'appli « Penny Actualisation » (créée par osacompile, intégré à macOS), à laquelle
+# vous accordez l'accès une fois (penny-auto autoriser).
 #
 # Règle sudo (/etc/sudoers.d/penny-auto) : votre compte peut lancer, SANS mot de passe et sous le
 # compte penny, uniquement « penny scan … », « penny etat … » et « penny --version ». Ces commandes
@@ -36,6 +43,7 @@ LOG="$LOG_DIR/actualisation.log"
 LAST="$LOG_DIR/derniere-actualisation.txt"
 LOCK="$LOG_DIR/actualisation.lock"
 PENNY_OLLAMA="http://127.0.0.1:11435"
+APP="${PENNY_AUTO_APP:-$HOME/Applications/Penny Actualisation.app}"
 
 die()  { echo "ERREUR : $1" >&2; exit 1; }
 ok()   { echo "  ✓ $1"; }
@@ -66,7 +74,7 @@ plist() {
 <dict>
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key>
-  <array><string>$SELF</string><string>lancer</string></array>
+  <array><string>/usr/bin/open</string><string>-g</string><string>-j</string><string>-W</string><string>$APP</string></array>
   <key>StartCalendarInterval</key>
   <dict><key>Hour</key><integer>$hour</integer><key>Minute</key><integer>$minute</integer></dict>
   <key>EnvironmentVariables</key>
@@ -77,6 +85,15 @@ plist() {
 </dict>
 </plist>
 EOF
+}
+
+build_app() {
+  # Reconstruite seulement si absente : une appli refaite perdrait l'accès accordé par macOS.
+  [[ -d "$APP" ]] && return 0
+  mkdir -p "$(dirname "$APP")" "$LOG_DIR"
+  osacompile -o "$APP" -e "do shell script \"PENNY_AUTO_FROM_APP=1 '$SELF' lancer >> '$LOG' 2>&1\"" \
+    || die "impossible de créer l'appli $APP (osacompile)"
+  ok "appli de la tâche de nuit créée : ${APP/#$HOME/~}"
 }
 
 agent_loaded() { launchctl print "gui/$(id -u)/$LABEL" > /dev/null 2>&1; }
@@ -110,6 +127,7 @@ activer() {
     ok "règle sudo installée ($SUDOERS_FILE)"
   fi
 
+  build_app
   plist "$hour" "$minute" > "$PLIST"
   plutil -lint "$PLIST" > /dev/null || die "fichier de tâche invalide : $PLIST"
   agent_loaded && launchctl bootout "gui/$(id -u)/$LABEL" 2> /dev/null || true
@@ -118,16 +136,42 @@ activer() {
   echo
   echo "  Si le Mac dort à l'heure prévue, le passage a lieu à son réveil. Capot fermé et sur"
   echo "  batterie, il attend : le laisser branché la nuit."
-  echo "  Essai conseillé maintenant (même passage que la nuit) : penny-auto lancer"
+  echo
+  echo "  Dernière étape, une fois : penny-auto autoriser"
+  echo "  (macOS doit autoriser l'appli de la tâche de nuit à lire OneDrive)"
 }
 
 desactiver() {
   if agent_loaded; then launchctl bootout "gui/$(id -u)/$LABEL" 2> /dev/null || true; fi
   rm -f "$PLIST"
+  [[ -d "$APP" ]] && rm -rf "$APP"
   ok "tâche de nuit retirée"
   if [[ -f "$SUDOERS_FILE" ]]; then
     sudo rm -f "$SUDOERS_FILE"
     ok "règle sudo retirée"
+  fi
+}
+
+autoriser() {
+  [[ -f "$PLIST" ]] || die "mise à jour automatique non activée : penny-auto activer"
+  build_app
+  echo "Passage lancé par l'appli « Penny Actualisation », comme la nuit."
+  echo "Si macOS demande « … souhaite accéder aux fichiers gérés par OneDrive » : Autoriser."
+  rm -f "$LAST"
+  open -W "$APP" || true
+  if [[ -f "$LAST" ]]; then
+    echo "Résultat : $(cat "$LAST")"
+    if grep -q "refusé par macOS" "$LAST"; then
+      echo
+      echo "macOS n'a pas posé la question, ou l'accès a été refusé. À faire une fois :"
+      echo "  Réglages Système → Confidentialité et sécurité → Accès complet au disque →"
+      echo "  « + » → ${APP/#$HOME/~} (dans le dossier Applications de votre dossier personnel),"
+      echo "  activer, puis relancer : penny-auto autoriser"
+    else
+      ok "l'appli de la tâche de nuit lit OneDrive : la mise à jour de nuit fonctionnera"
+    fi
+  else
+    warn "aucun résultat : voir penny-auto journal"
   fi
 }
 
@@ -181,19 +225,25 @@ lancer() {
     finish "mise à jour impossible : les modèles de Penny ne répondent pas"
     return 1
   fi
+  # Dossiers connus de Penny, lus dans SA base : ne dépend pas de l'accès à OneDrive.
   local dirs=() line
   while IFS= read -r line; do
-    line="${line#"${line%%[![:space:]]*}"}"
-    [[ "$line" == "~/"* ]] && dirs+=("$HOME/${line#"~/"}")
-  done < <("$ACCES" voir 2> /dev/null || true)
+    [[ "$line" == /* && -n "$line" ]] && dirs+=("$line")
+  done < <("$LANCER" etat --liste 2> /dev/null || true)
   if [[ ${#dirs[@]} -eq 0 ]]; then
-    finish "aucun dossier ouvert à Penny (penny-go)"
+    finish "aucun dossier connu de Penny (penny-go)"
     return 0
   fi
 
-  local new=0 changed=0 analysed=0 errors=0 undecided=0 failed=0 out d n
+  local new=0 changed=0 analysed=0 errors=0 undecided=0 failed=0 blocked=0 out d n err
   for d in "${dirs[@]}"; do
     echo "Dossier ${d#"$HOME"/}"
+    # Lisible par vous ? Sinon c'est macOS (TCC) qui refuse l'accès à OneDrive à cette tâche.
+    if ! err="$(ls "$d" 2>&1 > /dev/null)"; then
+      if [[ "$err" == *"not permitted"* ]]; then blocked=$((blocked + 1)); else failed=$((failed + 1)); fi
+      echo "  illisible : $err"
+      continue
+    fi
     out="$("$LANCER" scan "$d" --ocr --sans-images 2>&1)" || failed=$((failed + 1))
     printf '%s\n' "$out"
     n="$(sed -n 's/^Inventaire : [0-9]* fichiers (\([0-9]*\) nouveaux, \([0-9]*\) modifiés.*/\1 \2/p' <<< "$out")"
@@ -203,7 +253,12 @@ lancer() {
     n="$(sed -n 's/^\([0-9]*\) fichiers dans des dossiers à décider.*/\1/p' <<< "$out")"
     [[ -n "$n" ]] && undecided=$((undecided + n))
   done
+  if (( blocked == ${#dirs[@]} )); then
+    finish "accès à OneDrive refusé par macOS à la tâche de nuit (${blocked} dossier(s)) : penny-auto autoriser"
+    return 1
+  fi
   summary="${#dirs[@]} dossier(s) : $new nouveau(x), $changed modifié(s), $analysed analysé(s)"
+  (( blocked > 0 )) && summary="$summary ; $blocked refusé(s) par macOS (penny-auto autoriser)"
   (( errors > 0 )) && summary="$summary, $errors en erreur"
   (( undecided > 0 )) && summary="$summary ; $undecided à décider (penny-go)"
   (( failed > 0 )) && summary="$summary ; $failed dossier(s) en échec (penny-auto journal)"
@@ -219,6 +274,7 @@ case "$cmd" in
   journal) tail -n "${1:-60}" "$LOG" 2> /dev/null || echo "Journal vide." ;;
   lancer)
     if [[ -t 1 ]]; then mkdir -p "$LOG_DIR"; lancer 2>&1 | tee -a "$LOG"; else lancer; fi ;;
-  -h|--help|aide) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' ;;
-  *) die "commande inconnue : $cmd (activer, desactiver, statut, journal, lancer)" ;;
+  autoriser) autoriser ;;
+  -h|--help|aide) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) die "commande inconnue : $cmd (activer, autoriser, desactiver, statut, journal, lancer)" ;;
 esac

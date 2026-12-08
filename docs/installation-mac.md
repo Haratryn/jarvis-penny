@@ -647,6 +647,7 @@ Seuils de rapprochement (fait lié à la question, même sujet) : **supposés**,
 
 ```
 $ penny-auto activer             # chaque nuit à 3 h 17 ; --heure 1 pour 1 h 17
+$ penny-auto autoriser           # une fois : macOS autorise l'appli de la tâche de nuit à lire OneDrive
 $ penny-auto lancer              # un passage tout de suite (le même que la nuit) : à faire une fois pour essayer
 $ penny-auto statut              # activée ? dernier résultat
 $ penny-auto journal             # fin du journal
@@ -669,9 +670,21 @@ Ce que `activer` installe (votre mot de passe administrateur, une fois) :
   Mac endormi à l'heure prévue : le passage a lieu au réveil. Capot fermé sur batterie : il attend.
   Journal : `~/Library/Logs/penny/actualisation.log`.
 
-Testé sur simulation (règle, tâche, résumé, échecs, verrou). **À vérifier sur le Mac** : qu'une
-tâche lancée par launchd obtient bien l'accès à OneDrive (protection TCC) — `penny-auto lancer`
-depuis le Terminal le prouve pour le Terminal seulement ; regarder `penny-auto statut` le lendemain.
+**Constaté le 08/12** : la première nuit a tourné (03 h 32, au réveil du Mac) mais a répondu « aucun
+dossier ouvert » : macOS (protection TCC) refuse l'accès aux dossiers OneDrive à un script lancé par
+launchd. L'accès s'accorde **par appli**. Corrections :
+- la tâche de nuit lance une petite appli, `~/Applications/Penny Actualisation.app`, créée par
+  `osacompile` (intégré à macOS), jamais refaite ensuite (une appli refaite perdrait l'accès) ;
+- `penny-auto autoriser` la lance une fois devant vous : à la question « … souhaite accéder aux
+  fichiers gérés par OneDrive », **Autoriser**. Sans question, ou si l'accès reste refusé : Réglages
+  Système → Confidentialité et sécurité → **Accès complet au disque** → « + » → l'appli → activer,
+  puis relancer `penny-auto autoriser` ;
+- la liste des dossiers vient de la base de Penny (`penny etat --liste`), plus d'un parcours de
+  OneDrive ; un refus de macOS est dit clairement dans le résumé (« refusé par macOS »).
+
+Appli lancée par `open` depuis launchd et accès accordé par appli : **supposé** d'après des retours
+d'utilisateurs (pas de documentation Apple précise) ; à confirmer par `penny-auto statut` le
+lendemain de `penny-auto autoriser`.
 
 ### 11.6 Critère de réussite de l'incrément 1
 

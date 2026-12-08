@@ -94,6 +94,15 @@ def cmd_etat(cfg: Config, args) -> None:
     Fait un inventaire (noms, tailles, dates ; rien n'est lu)."""
     from .decisions import scope_counts
     from .pipeline import ScanReport
+    if args.liste or not args.root:
+        # Lu dans la base de Penny : aucun accès à OneDrive nécessaire (utile à la tâche de nuit).
+        if not cfg.db_path.exists():
+            return
+        conn = db.connect(cfg.db_path, readonly=True)
+        for (root,) in conn.execute("SELECT DISTINCT root FROM items WHERE gone = 0 ORDER BY root"):
+            print(root)
+        conn.close()
+        return
     conn = db.connect(cfg.db_path)
     scanner = Scanner(conn, _source(cfg, conn), LocalExtractor(), None, cfg.cache_dir, cfg.markdown_dir,
                       cfg.max_file_mb)
@@ -682,7 +691,9 @@ def main(argv: list[str] | None = None) -> None:
     oc_sub.add_parser("check", help="tester l'OCR sur une image au texte inventé").set_defaults(func=cmd_ocr_check)
     sub.add_parser("diag", help="rapport ANONYMISÉ (le seul à transmettre à Claude)").set_defaults(func=cmd_diag)
     p = sub.add_parser("etat", help="état d'un dossier en lignes clé=valeur (utilisé par penny-go)")
-    p.add_argument("root")
+    p.add_argument("root", nargs="?")
+    p.add_argument("--liste", action="store_true",
+                   help="dossiers connus de Penny, un par ligne (penny-auto ; écran seulement)")
     p.set_defaults(func=cmd_etat)
 
     args = parser.parse_args(argv)
