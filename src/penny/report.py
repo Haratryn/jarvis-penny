@@ -99,6 +99,8 @@ def diag_text(conn: sqlite3.Connection, llm_model: str, embed_model: str) -> str
            f"{_count(conn, 'chunks', "WHERE model = 'aucun'")}",
            f"Déclarations de l'utilisateur : {_count(conn, 'people')} personne(s), "
            f"{_count(conn, 'facts', 'WHERE replaced_by IS NULL')} fait(s) en vigueur",
+           f"Échéances : {_count(conn, 'deadline_scans')} document(s) examiné(s), "
+           f"{_count(conn, 'deadlines')} échéance(s), {_count(conn, 'deadline_feedback')} correction(s)",
            "Fichiers par état :"]
     for r in conn.execute(
             """SELECT CASE WHEN p.hash = i.hash THEN p.state ELSE 'listed' END AS state,

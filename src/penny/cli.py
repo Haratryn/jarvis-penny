@@ -222,6 +222,17 @@ def cmd_scan(cfg: Config, args) -> None:
     print(f"Ce passage : {rep.processed} analysés, {rep.no_text} sans texte, {rep.skipped} ignorés, "
           f"{rep.errors} en erreur" + (f" {rep.error_codes}" if rep.error_codes else ""))
     print(f"Reste à traiter : {rep.remaining}" + (" — relancer la même commande pour continuer" if rep.remaining else ""))
+    if not args.sans_echeances:
+        from . import deadlines as D
+        todo = len(D.candidates(conn, args.root))
+        if todo:
+            print(f"Échéances : examen de {todo} document(s)…")
+            def show(n, total):
+                if n == 1 or n % 25 == 0 or n == total:
+                    print(f"  échéances [{n}/{total}]", flush=True)
+            examined, found = D.search(conn, scanner.llm, args.root, show)
+            print(f"Échéances : {examined} document(s) examiné(s), {found} échéance(s) trouvée(s)")
+        print(f"Échéances dans les 60 jours : {D.count_upcoming(conn, 60)} (penny echeances)")
 
 
 class _Quit(Exception):
@@ -278,6 +289,57 @@ def _review(conn, decisions, root: str, parent: str, export, revoir: bool) -> No
         if c in CHOICES:
             decisions.set(parent, CHOICES[c], files_only=True)
             export()
+
+
+def cmd_echeances(cfg: Config, args) -> None:
+    from . import deadlines as D
+    if args.fausse or args.reglee or args.chercher:
+        conn = db.connect(cfg.db_path)
+    else:
+        if not cfg.db_path.exists():
+            print("Aucune mémoire pour l'instant : penny scan d'abord.")
+            return
+        conn = db.connect(cfg.db_path, readonly=True)
+    try:
+        for ref, status, label in ((args.fausse, "fausse", "fausse : ne sera plus montrée"),
+                                   (args.reglee, "reglee", "réglée")):
+            if ref:
+                done = D.mark(conn, ref, status)
+                print(f"Noté, {label} : {done['what']}." if done else f"Aucune échéance « {ref} ».")
+                return
+        if args.chercher:
+            examined, found = D.search(conn, _llm(cfg), None,
+                                       lambda n, t: (n == 1 or n % 25 == 0 or n == t)
+                                       and print(f"  échéances [{n}/{t}]", flush=True))
+            print(f"{examined} document(s) examiné(s), {found} échéance(s) trouvée(s).")
+        upcoming, past = D.listing(conn, horizon_days=round(args.mois * 30.5))
+        today = D.today()
+
+        def line(r):
+            days = (r["due"] - today).days
+            when = ("aujourd'hui" if days == 0 else f"dans {days} j" if days > 0 else f"il y a {-days} j")
+            ref = r["id"] if isinstance(r["id"], str) else str(r["id"])
+            out = (f"  [{ref}] {r['due']:%d/%m/%Y} ({when}) — {D.KIND_LABELS.get(r['kind'], r['kind'])} : "
+                   f"{r['what']} — {r['people']}\n        {r['origin']}")
+            if args.citations:
+                out += f"\n        « {r['quote']} »"
+            return out
+
+        print(f"Échéances des {args.mois} prochains mois :" if upcoming else
+              f"Aucune échéance dans les {args.mois} prochains mois.")
+        for r in upcoming:
+            print(line(r))
+        if past:
+            print("\nDéjà passées (12 derniers mois), non marquées réglées :")
+            for r in past:
+                print(line(r))
+        waiting = len(D.candidates(conn))
+        if waiting:
+            print(f"\n{waiting} document(s) pas encore examiné(s) : ils le seront au prochain scan "
+                  "(ou penny echeances --chercher).")
+        print("\nCorriger : penny echeances --fausse N | --reglee N   (N = numéro entre crochets)")
+    finally:
+        conn.close()
 
 
 def cmd_retenir(cfg: Config, args) -> None:
@@ -635,7 +697,16 @@ def main(argv: list[str] | None = None) -> None:
                    help="afficher chaque document traité (chemin, résultat, durée) — pour votre écran seulement")
     p.add_argument("--confirmer-disparitions", action="store_true",
                    help="accepter qu'une grande partie des fichiers connus ait disparu")
+    p.add_argument("--sans-echeances", action="store_true", help="ne pas chercher les échéances ce passage")
     p.set_defaults(func=cmd_scan)
+    p = sub.add_parser("echeances", help="échéances à venir (expirations, renouvellements, garanties…)")
+    p.add_argument("--mois", type=int, default=6, help="horizon en mois (6 par défaut)")
+    p.add_argument("--fausse", metavar="N", help="l'échéance N est fausse : ne plus la montrer")
+    p.add_argument("--reglee", metavar="N", help="l'échéance N est réglée (rythme : fait aujourd'hui)")
+    p.add_argument("--chercher", action="store_true",
+                   help="examiner maintenant les documents pas encore examinés (tous les dossiers)")
+    p.add_argument("--citations", action="store_true", help="afficher la phrase source de chaque échéance")
+    p.set_defaults(func=cmd_echeances)
     p = sub.add_parser("dossiers", help="décider quels dossiers analyser, garder en inventaire ou ignorer")
     p.add_argument("root", help="dossier OneDrive (le même que pour penny scan)")
     p.add_argument("--sous", help="commencer la revue à ce sous-dossier")

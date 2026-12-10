@@ -235,7 +235,7 @@ lancer() {
     return 0
   fi
 
-  local new=0 changed=0 analysed=0 errors=0 undecided=0 failed=0 blocked=0 out d n err
+  local new=0 changed=0 analysed=0 errors=0 undecided=0 failed=0 blocked=0 soon="" out d n err
   for d in "${dirs[@]}"; do
     echo "Dossier ${d#"$HOME"/}"
     # Lisible par vous ? Sinon c'est macOS (TCC) qui refuse l'accès à OneDrive à cette tâche.
@@ -252,6 +252,8 @@ lancer() {
     if [[ -n "$n" ]]; then analysed=$((analysed + ${n% *})); errors=$((errors + ${n#* })); fi
     n="$(sed -n 's/^\([0-9]*\) fichiers dans des dossiers à décider.*/\1/p' <<< "$out")"
     [[ -n "$n" ]] && undecided=$((undecided + n))
+    n="$(sed -n 's/^Échéances dans les 60 jours : \([0-9]*\).*/\1/p' <<< "$out")"
+    [[ -n "$n" ]] && soon="$n"   # même total pour tous les dossiers : le dernier suffit
   done
   if (( blocked == ${#dirs[@]} )); then
     finish "accès à OneDrive refusé par macOS à la tâche de nuit (${blocked} dossier(s)) : penny-auto autoriser"
@@ -262,6 +264,7 @@ lancer() {
   (( errors > 0 )) && summary="$summary, $errors en erreur"
   (( undecided > 0 )) && summary="$summary ; $undecided à décider (penny-go)"
   (( failed > 0 )) && summary="$summary ; $failed dossier(s) en échec (penny-auto journal)"
+  [[ -n "$soon" && "$soon" != 0 ]] && summary="$summary ; $soon échéance(s) dans les 60 jours (penny-lancer echeances)"
   finish "$summary"
 }
 

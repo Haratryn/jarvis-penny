@@ -9,10 +9,12 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "mac" / "penny-auto"
 
 SCAN_OUT = {
     "A TRIER": "Inventaire : 100 fichiers (3 nouveaux, 2 modifiés, 0 déplacés ou renommés, 0 disparus)\n"
-               "Ce passage : 4 analysés, 1 sans texte, 0 ignorés, 1 en erreur\nReste à traiter : 0\n",
+               "Ce passage : 4 analysés, 1 sans texte, 0 ignorés, 1 en erreur\nReste à traiter : 0\n"
+               "Échéances dans les 60 jours : 3 (penny echeances)\n",
     "Basket": "Inventaire : 50 fichiers (1 nouveaux, 0 modifiés, 0 déplacés ou renommés, 0 disparus)\n"
               "7 fichiers dans des dossiers à décider, non analysés : penny dossiers \"x\"\n"
-              "Ce passage : 1 analysés, 0 sans texte, 0 ignorés, 0 en erreur\nReste à traiter : 0\n",
+              "Ce passage : 1 analysés, 0 sans texte, 0 ignorés, 0 en erreur\nReste à traiter : 0\n"
+              "Échéances dans les 60 jours : 3 (penny echeances)\n",
 }
 
 STUBS = {
@@ -131,6 +133,7 @@ def test_passage_resume_en_nombres_et_notification(mac):
     assert len(scans) == 2 and all(l.endswith("--ocr --sans-images") for l in scans)
     summary = last(mac)
     assert "2 dossier(s) : 4 nouveau(x), 2 modifié(s), 5 analysé(s), 1 en erreur ; 7 à décider" in summary
+    assert "3 échéance(s) dans les 60 jours" in summary
     assert any(l.startswith("notif") and "5 analysé(s)" in l for l in log)
     assert not any("--decider" in l or "dossiers" in l.split()[1:2] for l in log if l.startswith("lancer")), \
         "ne décide jamais à la place de l'utilisateur"

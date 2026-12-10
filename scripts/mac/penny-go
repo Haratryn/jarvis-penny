@@ -351,6 +351,7 @@ fi
 
 # ── 7. État et questions ─────────────────────────────────────────────────────
 step "7. État"
+"$LANCER" echeances --mois 2 2> /dev/null | sed -n '1,12p' || true
 scope=()
 if (( ${#dossiers[@]} == 1 )); then
   scope=(--root "${dossiers[0]}")

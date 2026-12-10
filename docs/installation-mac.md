@@ -643,6 +643,34 @@ Dans `penny-go`, à l'étape des questions : `! Mon club de basket est …`.
 
 Seuils de rapprochement (fait lié à la question, même sujet) : **supposés**, à ajuster à l'usage.
 
+### 11.5 sexies Échéances : `penny echeances`
+
+Schéma validé le 10/12/2026. Rien à lancer à part : chaque `penny scan` (donc `penny-go` et la
+mise à jour de nuit) examine les documents analysés qui ne l'ont pas encore été.
+```
+$ penny-lancer echeances                 # 6 prochains mois, puis celles déjà passées (12 mois)
+$ penny-lancer echeances --mois 12
+$ penny-lancer echeances --citations     # avec la phrase exacte du document
+$ penny-lancer echeances --fausse 12     # erreur : ne plus la montrer
+$ penny-lancer echeances --reglee 12     # c'est fait (rythme : fait aujourd'hui)
+$ penny-lancer echeances --chercher      # examiner tout de suite tous les dossiers
+```
+- **Repérage ciblé** : seuls les passages autour de mots d'échéance (« expire », « valable
+  jusqu'au », « renouvellement », « garantie », « contrôle technique », « avant le »…) contenant une
+  date sont envoyés au modèle local ; un document sans ces mots ne lui est pas envoyé du tout.
+- **Vérification par règle** : la phrase citée par le modèle doit figurer dans le document et
+  contenir la date ; sinon l'échéance est écartée (pas de date inventée).
+- **Personne** : rattachée par la règle des personnes déclarées (`penny moi`), sinon « titulaire non
+  identifié ».
+- **Rythmes** : `penny-lancer retenir "Coiffeur toutes les 5 semaines, dernière fois le 2 décembre 2026"`
+  → échéance récurrente ; `--reglee fait:N` la repousse à partir d'aujourd'hui.
+- **Corrections** gardées à part : elles tiennent même si le document est réexaminé.
+- Le résumé de nuit et `penny-go` donnent le nombre d'échéances dans les 60 jours ; pas encore de
+  notification (décision du 07/12).
+
+Premier passage : tous les documents déjà analysés sont examinés une fois (un appel au modèle par
+document qui contient des mots d'échéance ; durée à mesurer). Testé sur une famille inventée.
+
 ### 11.5 quater Mise à jour automatique chaque nuit : `penny-auto`
 
 ```
